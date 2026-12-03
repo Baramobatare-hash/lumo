@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumo — карта захвата и эфир на Twitch в один клик</title>
+<meta name="description" content="Lumo — программа для Windows: картинка с карты видеозахвата до 4K, звук почти без задержки, эфир на Twitch с чатом, донатами и клипами по F9.">
+<meta property="og:title" content="Lumo — карта захвата и эфир на Twitch">
+<meta property="og:description" content="Картинка до 4K, звук без задержки, эфир с чатом, донатами и клипами по F9.">
+<meta property="og:image" content="https://baramobatare-hash.github.io/lumo/img/banner.png">
+<link rel="icon" href="img/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0a0215;--panel:rgba(26,8,48,.6);--b:rgba(255,255,255,.09);--t:#f2ecff;--m:#a99dc4;--pink:#ff2d95;--cyan:#34f5ff;--sun:#ffb36b}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--t);font-family:Montserrat,system-ui,sans-serif;line-height:1.6;overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+
+/* nav */
+nav{position:sticky;top:0;z-index:20;backdrop-filter:blur(16px);background:rgba(10,2,21,.7);border-bottom:1px solid var(--b)}
+nav .wrap{display:flex;align-items:center;justify-content:space-between;height:64px}
+.brand{display:flex;align-items:center;gap:10px;font-family:Anton;font-size:26px;letter-spacing:.06em}
+.brand img{width:34px;height:34px}
+nav .links{display:flex;gap:26px;font-weight:600;font-size:14px;color:var(--m)}
+nav .links a:hover{color:#fff}
+
+/* hero */
+.hero{position:relative;overflow:hidden;padding:90px 0 0;text-align:center}
+.hero .sky{position:absolute;inset:0;background:linear-gradient(180deg,#0a0215 0%,#2a0b4e 40%,#7a1f6e 66%,#ff4f7b 84%,#ffb36b 92%,#0a0215 92.3%);opacity:.95}
+.hero .sun{position:absolute;left:50%;top:150px;width:560px;height:560px;transform:translateX(-50%);border-radius:50%;
+  background:linear-gradient(180deg,#ffe66b,#ffae4f 35%,#ff4f8b 70%,#d61f9e);
+  -webkit-mask:repeating-linear-gradient(180deg,#000 0 14px,transparent 14px 26px) bottom/100% 45% no-repeat,linear-gradient(#000,#000) top/100% 55.5% no-repeat;
+  mask:repeating-linear-gradient(180deg,#000 0 14px,transparent 14px 26px) bottom/100% 45% no-repeat,linear-gradient(#000,#000) top/100% 55.5% no-repeat;
+  filter:drop-shadow(0 0 90px #ff4f8b);opacity:.85}
+.hero .grid{position:absolute;left:-50%;right:-50%;bottom:0;height:200px;transform-origin:bottom;transform:perspective(300px) rotateX(68deg);
+  background-image:linear-gradient(#ff2d95aa 2px,transparent 2px),linear-gradient(90deg,#ff2d95aa 2px,transparent 2px);background-size:70px 70px;
+  -webkit-mask:linear-gradient(0deg,#000 30%,transparent);mask:linear-gradient(0deg,#000 30%,transparent);animation:road 1.6s linear infinite}
+@keyframes road{to{background-position:0 70px}}
+.hero .inner{position:relative;z-index:2}
+.logo{width:120px;height:120px;filter:drop-shadow(0 0 40px #ff2d95aa);animation:float 5s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-10px)}}
+h1{font-family:Anton;font-weight:400;font-size:clamp(84px,14vw,170px);line-height:.95;letter-spacing:.03em;margin-top:10px;
+  background:linear-gradient(180deg,#fff,#ffd1ec 50%,#ff2d95);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 26px #ff2d9599)}
+.tag{font-size:clamp(18px,2.4vw,26px);font-weight:800;margin-top:16px;text-shadow:0 0 20px #ff2d95}
+.sub{max-width:640px;margin:14px auto 0;color:#fff;font-weight:600;text-shadow:0 1px 14px #2a0b4e,0 0 4px #2a0b4e}
+.cta{display:flex;gap:14px;justify-content:center;margin-top:32px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:15px 28px;border-radius:16px;font-weight:800;font-size:15px;transition:transform .15s, box-shadow .15s}
+.btn:hover{transform:translateY(-2px)}
+.btn.main{background:linear-gradient(135deg,var(--pink),#8b5cff);box-shadow:0 12px 40px #ff2d9566}
+.btn.ghost{background:rgba(10,2,21,.55);border:2px solid var(--cyan);color:#bffcff;box-shadow:0 0 20px #34f5ff44}
+.btn svg{width:20px;height:20px}
+.shot{position:relative;z-index:2;margin:60px auto 0;max-width:1080px;border-radius:18px 18px 0 0;overflow:hidden;
+  border:1px solid rgba(255,255,255,.14);border-bottom:0;box-shadow:0 -10px 80px #ff2d9555}
+.shot img{display:block;width:100%}
+
+/* sections */
+section{padding:100px 0}
+.kicker{color:var(--pink);font-weight:800;letter-spacing:.2em;font-size:13px;text-transform:uppercase;text-align:center}
+h2{font-family:Montserrat,sans-serif;font-weight:900;font-size:clamp(34px,4.4vw,54px);letter-spacing:-.01em;text-align:center;margin:8px 0 14px;line-height:1.05}
+.lead{color:var(--m);text-align:center;max-width:640px;margin:0 auto 50px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px}
+.card{padding:26px;border-radius:20px;background:var(--panel);border:1px solid var(--b);transition:border-color .2s, transform .2s}
+.card:hover{border-color:#ff2d9577;transform:translateY(-4px)}
+.ic{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-size:26px;margin-bottom:16px;
+  background:linear-gradient(160deg,#ffb36b,#ff2d95);box-shadow:0 0 22px #ff2d9566}
+.card h3{font-size:19px;font-weight:800;margin-bottom:6px}
+.card p{color:var(--m);font-size:15px}
+
+.split{display:grid;grid-template-columns:1.1fr 1fr;gap:50px;align-items:center}
+.split img{width:100%;border-radius:18px;border:1px solid var(--b);box-shadow:0 30px 80px #000a}
+.split h2,.split .kicker{text-align:left}
+.list{list-style:none;margin-top:18px}
+.list li{padding:10px 0 10px 34px;position:relative;color:#e2d6f6}
+.list li::before{content:"";position:absolute;left:0;top:16px;width:18px;height:18px;border-radius:6px;background:linear-gradient(160deg,var(--cyan),#8b5cff);box-shadow:0 0 12px #34f5ff88}
+
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;counter-reset:s}
+.step{padding:24px;border-radius:20px;border:1px solid var(--b);background:linear-gradient(180deg,rgba(42,11,78,.5),rgba(10,2,21,.3))}
+.step::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:42px;height:42px;border-radius:50%;
+  font-family:Anton;font-size:22px;border:2px solid var(--pink);color:#ffd1ec;box-shadow:0 0 18px #ff2d9566;margin-bottom:14px}
+.step b{display:block;font-size:17px;margin-bottom:4px}
+.step span{color:var(--m);font-size:14.5px}
+
+.keys{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:30px}
+.key{display:flex;align-items:center;gap:10px;padding:10px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--b);color:#e2d6f6;font-size:14px}
+kbd{font-family:inherit;font-weight:800;font-size:13px;padding:4px 10px;border-radius:8px;background:#1b0636;border:1px solid #ff2d9588;border-bottom-width:3px;color:#fff}
+
+.faq{max-width:780px;margin:0 auto}
+details{border:1px solid var(--b);border-radius:16px;padding:18px 22px;margin-bottom:12px;background:var(--panel)}
+summary{cursor:pointer;font-weight:700;list-style:none;display:flex;justify-content:space-between}
+summary::after{content:"+";color:var(--pink);font-weight:900}
+details[open] summary::after{content:"–"}
+details p{color:var(--m);margin-top:10px}
+
+.final{text-align:center;position:relative;overflow:hidden}
+.final::before{content:"";position:absolute;left:50%;top:40%;width:700px;height:700px;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(#ff2d9533,transparent 60%)}
+.final .wrap{position:relative}
+footer{border-top:1px solid var(--b);padding:30px 0;color:var(--m);font-size:13px;text-align:center}
+footer a{color:#ffd1ec}
+
+@media (max-width:860px){
+  .split{grid-template-columns:1fr}
+  nav .links{display:none}
+  .hero .sun{width:380px;height:380px}
+}
+</style>
+</head>
+<body>
+
+<nav><div class="wrap">
+  <a class="brand" href="#"><img src="img/icon.png" alt="">LUMO</a>
+  <div class="links">
+    <a href="#features">Возможности</a>
+    <a href="#studio">Студия</a>
+    <a href="#start">Как начать</a>
+    <a href="#faq">Вопросы</a>
+    <a href="https://github.com/Baramobatare-hash/lumo">GitHub</a>
+  </div>
+</div></nav>
+
+<header class="hero">
+  <div class="sky"></div><div class="sun"></div><div class="grid"></div>
+  <div class="inner wrap">
+    <img class="logo" src="img/icon.png" alt="Lumo">
+    <h1>LUMO</h1>
+    <div class="tag">Карта захвата → эфир на Twitch в один клик</div>
+    <p class="sub">Картинка с консоли до 4K, звук почти без задержки, а ещё чат, донаты, веб-камера и клипы по F9 — без настройки OBS.</p>
+    <div class="cta">
+      <a class="btn main" href="https://github.com/Baramobatare-hash/lumo/releases">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+        Скачать для Windows
+      </a>
+      <a class="btn ghost" href="https://github.com/Baramobatare-hash/lumo">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>
+        Исходники на GitHub
+      </a>
+    </div>
+    <div class="shot"><img src="img/screen-main.png" alt="Lumo в эфире: игра, алерт доната и чат Twitch"></div>
+  </div>
+</header>
+
+<section id="features"><div class="wrap">
+  <div class="kicker">Возможности</div>
+  <h2>Всё для стрима с консоли</h2>
+  <p class="lead">Одна лёгкая программа вместо связки «фирменный софт карты + OBS + плагины».</p>
+  <div class="cards">
+    <div class="card"><div class="ic">🎮</div><h3>Любая карта захвата</h3><p>Elgato, AVerMedia, Ugreen, Cam Link и все UVC-карты. От 720p60 до 4K60 и 1080p120, сама находит устройство.</p></div>
+    <div class="card"><div class="ic">🔊</div><h3>Звук без задержки</h3><p>Свой аудиомодуль на WASAPI: около 20–30 мс от карты до колонок, и задержка не копится со временем.</p></div>
+    <div class="card"><div class="ic">🔴</div><h3>Эфир в один клик</h3><p>Вставил ключ Twitch — нажал «В эфир». Кодирование на видеокарте NVIDIA, AMD или Intel.</p></div>
+    <div class="card"><div class="ic">💬</div><h3>Чат и донаты</h3><p>Неоновый чат Twitch и любые виджеты по ссылке — DonationAlerts, StreamElements, цели, опросы.</p></div>
+    <div class="card"><div class="ic">✂️</div><h3>Клипы по F9</h3><p>Случился эпичный момент — жми F9, и последние 30 секунд уже лежат в папке. Работает из любой программы.</p></div>
+    <div class="card"><div class="ic">🎙</div><h3>Микрофон и вебка</h3><p>Шумодав, отдельные громкости игры, голоса и алертов, веб-камера в неоновой рамке.</p></div>
+  </div>
+</div></section>
+
+<section id="studio"><div class="wrap split">
+  <div>
+    <div class="kicker">Студия</div>
+    <h2>Сцена как в OBS,<br>только проще</h2>
+    <ul class="list">
+      <li>Добавь чат, виджет донатов или веб-камеру одной кнопкой</li>
+      <li>Расставь всё мышкой прямо поверх картинки с консоли</li>
+      <li>Звук алертов сам идёт и в эфир, и тебе в наушники</li>
+      <li>Запись и клипы сохраняются вместе со сценой и голосом</li>
+      <li>Ключ трансляции хранится зашифрованным</li>
+    </ul>
+  </div>
+  <img src="img/screen-edit.png" alt="Редактор сцены Lumo">
+</div></section>
+
+<section><div class="wrap split">
+  <img src="img/screen-studio.png" alt="Панель Студии: эфир, микрофон, клипы">
+  <div>
+    <div class="kicker">Эфир</div>
+    <h2>Настроил один раз —<br>стримишь каждый день</h2>
+    <ul class="list">
+      <li>Пресеты 1080p · 30/60 fps и 720p, битрейт до 12 000 кбит/с</li>
+      <li>Автовыбор кодировщика: NVENC, AMF, Quick Sync или процессор</li>
+      <li>Таймер эфира, битрейт и пропущенные кадры в реальном времени</li>
+      <li>Любой RTMP-сервер: Twitch, VK Play Live, YouTube</li>
+    </ul>
+  </div>
+</div></section>
+
+<section id="start"><div class="wrap">
+  <div class="kicker">Как начать</div>
+  <h2>Четыре шага до эфира</h2>
+  <p class="lead">Никаких сцен, профилей и плагинов — подключил и играешь.</p>
+  <div class="steps">
+    <div class="step"><b>Подключи консоль</b><span>HDMI консоли → вход карты захвата → USB в компьютер.</span></div>
+    <div class="step"><b>Выключи HDCP</b><span>На PS5: Настройки → Система → HDMI → «Включить HDCP».</span></div>
+    <div class="step"><b>Запусти Lumo</b><span>Картинка и звук появятся сами — карта определяется автоматически.</span></div>
+    <div class="step"><b>Жми «В эфир»</b><span>Вставь ключ Twitch в Студии, добавь чат и донаты — и ты в прямом эфире.</span></div>
+  </div>
+  <div class="keys">
+    <div class="key"><kbd>Пробел</kbd>старт / стоп</div>
+    <div class="key"><kbd>F</kbd>полный экран</div>
+    <div class="key"><kbd>M</kbd>звук</div>
+    <div class="key"><kbd>S</kbd>скриншот</div>
+    <div class="key"><kbd>R</kbd>запись</div>
+    <div class="key"><kbd>F9</kbd>клип</div>
+  </div>
+</div></section>
+
+<section id="faq"><div class="wrap">
+  <div class="kicker">Вопросы</div>
+  <h2>Частые вопросы</h2>
+  <div class="faq">
+    <details><summary>Почему чёрный экран, хотя статус LIVE?</summary><p>На консоли включён HDCP — защита от записи. На PS5 выключи его: Настройки → Система → HDMI → «Включить HDCP».</p></details>
+    <details><summary>Пишет, что карта занята</summary><p>Карту захвата обычно может открыть только одна программа. Закрой OBS, Discord, браузер и фирменное ПО карты (в том числе в трее).</p></details>
+    <details><summary>Можно ли играть, глядя на экран ПК?</summary><p>Да, звук идёт почти без задержки, а картинка отстаёт на 1–2 кадра. Для совсем нулевой задержки играй через HDMI-выход карты на телевизор, а Lumo используй для стрима.</p></details>
+    <details><summary>Как добавить донаты DonationAlerts?</summary><p>В DonationAlerts открой Виджеты → Оповещения → «Ссылка для OBS». В Lumo: Студия → «+ Виджет по ссылке» → вставь ссылку и расставь виджет на экране.</p></details>
+    <details><summary>Где лежат клипы и записи?</summary><p>Записи — в «Видео\Lumo», клипы — в «Видео\Lumo\Клипы», скриншоты — в «Изображения\Lumo».</p></details>
+  </div>
+</div></section>
+
+<section class="final"><div class="wrap">
+  <h2>Готов к эфиру?</h2>
+  <p class="lead">Бесплатно и с открытым кодом.</p>
+  <div class="cta">
+    <a class="btn main" href="https://github.com/Baramobatare-hash/lumo/releases">Скачать Lumo</a>
+    <a class="btn ghost" href="https://twitch.tv/baramobatare">Смотреть стримы</a>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  © 2026 Lumo · <a href="https://github.com/Baramobatare-hash/lumo">GitHub</a> · <a href="https://twitch.tv/baramobatare">twitch.tv/baramobatare</a><br>
+  PlayStation и PS5 — товарные знаки Sony Interactive Entertainment. Проект с ними не связан.
+</div></footer>
+
+</body>
+</html>
