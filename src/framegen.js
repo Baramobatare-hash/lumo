@@ -128,6 +128,8 @@ uniform float uScale;
 uniform int uStride;
 uniform int uIters;
 uniform float uMinEig;
+uniform sampler2D uCand;
+uniform int uProp;
 float L0(ivec2 p) { return texelFetch(uI0, clamp(p, ivec2(0), ivec2(uSize) - 1), 0).r; }
 void main() {
   ivec2 org = min(ivec2(gl_FragCoord.xy) * uStride, ivec2(uSize) - 8);
@@ -149,6 +151,24 @@ void main() {
     }
   }
   mT /= 64.0;
+  // Распространение: пробуем движение соседних участков из прошлого прохода и берём то,
+  // при котором участок совпадает лучше. Так удачная оценка расходится по повторяющимся узорам.
+  if (uProp == 1) {
+    ivec2 pid = ivec2(gl_FragCoord.xy);
+    ivec2 ghi = textureSize(uCand, 0) - 1;
+    float best = 1e9;
+    for (int k = 0; k < 9; k++) {
+      ivec2 off = ivec2(k % 3 - 1, k / 3 - 1);
+      vec2 cu = texelFetch(uCand, clamp(pid + off, ivec2(0), ghi), 0).xy / uScale;
+      float mI = 0.0; float Iw[64];
+      for (int i = 0; i < 64; i++) { Iw[i] = texture(uI1, (vec2(org + ivec2(i % 8, i / 8)) + 0.5 + cu) / uSize).r; mI += Iw[i]; }
+      mI /= 64.0;
+      float ssd = 0.0;
+      for (int i = 0; i < 64; i++) { float d = (Iw[i] - mI) - (T[i] - mT); ssd += d * d; }
+      if (ssd < best) { best = ssd; u = cu; }
+    }
+    u0 = u;
+  }
   h11 += 1e-4; h22 += 1e-4;
   float det = h11 * h22 - h12 * h12;
   // Однотонный участок (небо, заливка) — уточнять не по чему, оставляем подсказку с грубого уровня
@@ -212,6 +232,81 @@ void main() {
   o = vec4(u * uScale, 0.0, 1.0);
 }`;
 
+// 3) Доводка поля (аналог вариационного шага DIS): несколько проходов сглаживания,
+//    которое не переходит через края объектов и тянет движение от надёжных мест к ненадёжным.
+const FS_REFINE = HEAD + `
+uniform sampler2D uFlow;
+uniform sampler2D uI0;
+uniform sampler2D uI1;
+uniform vec2 uSize;
+uniform float uScale;
+void main() {
+  ivec2 x = ivec2(gl_FragCoord.xy);
+  ivec2 hi = ivec2(uSize) - 1;
+  float i0 = texelFetch(uI0, x, 0).r;
+  vec2 acc = vec2(0.0); float ws = 0.0;
+  for (int dy = -2; dy <= 2; dy++) {
+    for (int dx = -2; dx <= 2; dx++) {
+      ivec2 n = clamp(x + ivec2(dx, dy) * 2, ivec2(0), hi);
+      vec2 f = texelFetch(uFlow, n, 0).xy;
+      float in0 = texelFetch(uI0, n, 0).r;
+      float e = abs(texture(uI1, (vec2(n) + 0.5 + f / uScale) / uSize).r - in0) * 255.0;
+      float conf = 1.0 / (1.0 + e * e * 0.0625);
+      float dc = (in0 - i0) * 255.0;
+      float w = exp(-dc * dc / 288.0) * conf * ((dx == 0 && dy == 0) ? 2.0 : 1.0);
+      acc += f * w; ws += w;
+    }
+  }
+  o = vec4(acc / max(ws, 1e-6), 0.0, 1.0);
+}`;
+
+// 4) Стабильность во времени: если движение в этом месте почти такое же, как в прошлой паре кадров,
+//    немного подтягиваем к прошлому — так стены и пол не подрагивают от пары к паре.
+const FS_TEMPORAL = HEAD + `
+uniform sampler2D uFlow;
+uniform sampler2D uPrevFlow;
+uniform vec2 uSize;
+uniform vec2 uFull;
+uniform float uSign;
+uniform int uHasPrev;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uSize;
+  vec2 f = texture(uFlow, uv).xy;
+  if (uHasPrev == 0) { o = vec4(f, 0.0, 1.0); return; }
+  vec2 pv = texture(uPrevFlow, uv + uSign * f / uFull).xy;
+  float d = length(f - pv);
+  float a = 0.35 * (1.0 - smoothstep(1.0, 3.0, d));
+  o = vec4(mix(f, pv, a), 0.0, 1.0);
+}`;
+
+// 5) Карта видимости: что из прошлого кадра видно в следующем и наоборот (проверка «туда и обратно»).
+//    Там, где кусок открылся или закрылся (край персонажа, машины), берём его только из того кадра, где он есть.
+const FS_VIS = HEAD + `
+uniform sampler2D uF;
+uniform sampler2D uB;
+uniform vec2 uSize;
+uniform vec2 uFull;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uSize;
+  vec2 F = texture(uF, uv).xy;
+  vec2 B = texture(uB, uv).xy;
+  float cF = length(F + texture(uB, uv + F / uFull).xy);
+  float cB = length(B + texture(uF, uv + B / uFull).xy);
+  o = vec4(exp(-cF * cF / 8.0), exp(-cB * cB / 8.0), 0.0, 1.0);
+}`;
+
+const FS_BLUR = HEAD + `
+uniform sampler2D uSrc;
+void main() {
+  ivec2 x = ivec2(gl_FragCoord.xy);
+  ivec2 hi = textureSize(uSrc, 0) - 1;
+  vec4 acc = vec4(0.0);
+  for (int dy = -2; dy <= 2; dy++)
+    for (int dx = -2; dx <= 2; dx++)
+      acc += texelFetch(uSrc, clamp(x + ivec2(dx, dy), ivec2(0), hi), 0);
+  o = acc / 25.0;
+}`;
+
 // Векторная медиана 3×3 — убирает одиночные «дикие» векторы
 const FS_MEDIAN = HEAD + `
 uniform sampler2D uFlow;
@@ -248,6 +343,60 @@ uniform vec2 uSize;
 uniform int uMode;
 uniform float uFallback;
 uniform int uHyps;
+uniform float uEdgeR;
+uniform float uSharpW;
+uniform sampler2D uVis;
+uniform sampler2D uG0;
+uniform sampler2D uG1;
+
+// Растягиваем поле движения с половинного разрешения с оглядкой на картинку:
+// движение фона не «залезает» на персонажа и наоборот
+vec2 flowEA(sampler2D fl, sampler2D guide, vec2 uv, float lum) {
+  vec2 sz = vec2(textureSize(fl, 0));
+  vec2 pos = uv * sz - 0.5;
+  vec2 base = floor(pos);
+  vec2 fr = pos - base;
+  ivec2 hi = ivec2(sz) - 1;
+  vec2 acc = vec2(0.0); float ws = 0.0;
+  for (int j = 0; j < 2; j++) {
+    for (int i = 0; i < 2; i++) {
+      ivec2 t = clamp(ivec2(base) + ivec2(i, j), ivec2(0), hi);
+      float bw = (i == 0 ? 1.0 - fr.x : fr.x) * (j == 0 ? 1.0 - fr.y : fr.y);
+      float dc = (texelFetch(guide, t, 0).r - lum) * 255.0;
+      float w = bw * (exp(-dc * dc / 512.0) + 1e-3);
+      acc += texelFetch(fl, t, 0).xy * w; ws += w;
+    }
+  }
+  return acc / max(ws, 1e-6);
+}
+
+// Бикубическая выборка (Катмулл–Ром, 9 билинейных выборок): цвет не мылится при дробном сдвиге
+vec3 sharpTex(sampler2D tex, vec2 uv) {
+  vec2 sz = vec2(textureSize(tex, 0));
+  vec2 sp = uv * sz;
+  vec2 tp = floor(sp - 0.5) + 0.5;
+  vec2 f = sp - tp;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+  vec2 w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2;
+  vec2 o12 = w2 / w12;
+  vec2 t0 = (tp - 1.0) / sz;
+  vec2 t3 = (tp + 2.0) / sz;
+  vec2 t12 = (tp + o12) / sz;
+  vec3 r = vec3(0.0);
+  r += texture(tex, vec2(t0.x, t0.y)).rgb * w0.x * w0.y;
+  r += texture(tex, vec2(t12.x, t0.y)).rgb * w12.x * w0.y;
+  r += texture(tex, vec2(t3.x, t0.y)).rgb * w3.x * w0.y;
+  r += texture(tex, vec2(t0.x, t12.y)).rgb * w0.x * w12.y;
+  r += texture(tex, vec2(t12.x, t12.y)).rgb * w12.x * w12.y;
+  r += texture(tex, vec2(t3.x, t12.y)).rgb * w3.x * w12.y;
+  r += texture(tex, vec2(t0.x, t3.y)).rgb * w0.x * w3.y;
+  r += texture(tex, vec2(t12.x, t3.y)).rgb * w12.x * w3.y;
+  r += texture(tex, vec2(t3.x, t3.y)).rgb * w3.x * w3.y;
+  return clamp(r, 0.0, 1.0);
+}
 
 bool inside(vec2 u) { return all(greaterThanEqual(u, vec2(0.0))) && all(lessThanEqual(u, vec2(1.0))); }
 
@@ -266,8 +415,9 @@ void main() {
   vec2 px = 1.0 / uSize;
   vec3 p0 = texture(uPrev, uv).rgb;
   vec3 p1 = texture(uCur, uv).rgb;
-  vec2 F = texture(uF, uv).xy;
-  vec2 B = texture(uB, uv).xy;
+  const vec3 LW = vec3(0.299, 0.587, 0.114);
+  vec2 F = flowEA(uF, uG0, uv, dot(p0, LW));
+  vec2 B = flowEA(uB, uG1, uv, dot(p1, LW));
   if (length(p0 - p1) < 0.03 && (length(F) < 1.5 || hudAt(uv, F, uPrev, uCur, px))) {
     o = vec4(mix(p0, p1, t), 1.0);
     return;
@@ -275,32 +425,45 @@ void main() {
   // Три гипотезы, откуда взять пиксель: формула Super SloMo (оба направления), только прямое,
   // только обратное движение. Каждую оцениваем по небольшому участку вокруг пикселя, а не по одной точке,
   // и смешиваем мягко по весам — иначе соседние пиксели выбирают разное и картинка «сыплется».
-  vec2 h0[3]; vec2 h1[3];
+  vec2 h0[7]; vec2 h1[7];
   h0[0] = -(1.0 - t) * t * F + t * t * B;  h1[0] = (1.0 - t) * (1.0 - t) * F - t * (1.0 - t) * B;
   h0[1] = -t * F;                          h1[1] = (1.0 - t) * F;
   h0[2] = t * B;                           h1[2] = -(1.0 - t) * B;
+  // На границах объектов движение фона «заезжает» на объект (ореол) — пробуем движение соседних точек
+  for (int k = 0; k < 4; k++) {
+    vec2 off = (k == 0 ? vec2(uEdgeR, 0.0) : k == 1 ? vec2(-uEdgeR, 0.0) : k == 2 ? vec2(0.0, uEdgeR) : vec2(0.0, -uEdgeR)) * px;
+    vec2 Fn = texture(uF, uv + off).xy;
+    vec2 Bn = texture(uB, uv + off).xy;
+    h0[3 + k] = -(1.0 - t) * t * Fn + t * t * Bn;
+    h1[3 + k] = (1.0 - t) * (1.0 - t) * Fn - t * (1.0 - t) * Bn;
+  }
   vec2 offs[5];
   offs[0] = vec2(0.0); offs[1] = vec2(2.0, 0.0); offs[2] = vec2(-2.0, 0.0); offs[3] = vec2(0.0, 2.0); offs[4] = vec2(0.0, -2.0);
   vec3 acc = vec3(0.0); float wsum = 0.0;
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 7; i++) {
     if (i >= uHyps) break;
     vec2 ua = uv + h0[i] * px;
     vec2 ub = uv + h1[i] * px;
     bool okA = inside(ua) && !(length(h0[i]) > 1.5 && hudAt(ua, texture(uF, ua).xy, uPrev, uCur, px));
     bool okB = inside(ub) && !(length(h1[i]) > 1.5 && hudAt(ub, texture(uB, ub).xy, uCur, uPrev, px));
-    vec3 a = texture(uPrev, ua).rgb;
-    vec3 b = texture(uCur, ub).rgb;
+    vec3 a = sharpTex(uPrev, ua);
+    vec3 b = sharpTex(uCur, ub);
     float e = 0.0;
     for (int k = 0; k < 5; k++) e += length(texture(uPrev, ua + offs[k] * px).rgb - texture(uCur, ub + offs[k] * px).rgb);
     e /= 5.0;
     vec3 c;
     if (okA && okB) {
-      // Участки совпадают — смешиваем по времени; не совпадают (перекрытие) — плавно уходим к ближнему кадру
-      c = mix(mix(a, b, t), t < 0.5 ? a : b, smoothstep(0.10, 0.35, e));
+      // Видимость: кусок, который в одном из кадров закрыт (край персонажа), берём из того кадра, где он виден
+      float wa = (1.0 - t) * (texture(uVis, ua).x + 0.02);
+      float wb = t * (texture(uVis, ub).y + 0.02);
+      c = (a * wa + b * wb) / (wa + wb);
+      // Участки всё равно не совпали — плавно уходим к более надёжной стороне
+      c = mix(c, wa >= wb ? a : b, smoothstep(0.12, 0.40, e));
     } else if (okA) { c = a; e += 0.15; }
     else if (okB) { c = b; e += 0.15; }
     else { c = t < 0.5 ? p0 : p1; e += 0.5; }
-    float w = exp(-e * 30.0) + 1e-6;
+    // соседние гипотезы чуть штрафуем, чтобы брались только там, где явно лучше
+    float w = exp(-(e + (i >= 3 ? 0.01 : 0.0)) * uSharpW) + 1e-6;
     acc += c * w; wsum += w;
   }
   // Запасной вариант «не дорисовывать»: если ни одна гипотеза не сошлась (повторяющийся узор,
@@ -357,6 +520,8 @@ class FrameGen {
     this.stats = { gpuMs: 0, outFps: 0, srcFps: 0, capFps: 0 };
     this.fallback = 0.10;
     this.hyps = 3;
+    this.edgeR = 8;
+    this.sharpW = 30;
     this.minEig = 0.002; // ниже — чаще показываем настоящий кадр вместо сомнительного дорисованного
     this.raf = 0;
     this.rafTick = this.rafTick.bind(this);
@@ -451,6 +616,10 @@ class FrameGen {
         median: this.program(FS_MEDIAN),
         disPatch: this.program(FS_DIS_PATCH),
         disDense: this.program(FS_DIS_DENSE),
+        refine: this.program(FS_REFINE),
+        temporal: this.program(FS_TEMPORAL),
+        vis: this.program(FS_VIS),
+        blur: this.program(FS_BLUR),
         out: this.program(FS_OUT),
       };
       this.readBuf = null;
@@ -536,16 +705,23 @@ class FrameGen {
     const grid = (i) => [Math.max(1, Math.ceil((lv[i][0] - 8) / STRIDE) + 1), Math.max(1, Math.ceil((lv[i][1] - 8) / STRIDE) + 1)];
     const pt = (i) => { const [w, h] = grid(i); return this.target(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.NEAREST); };
     // d[i] — плотное поле на уровне i (0 = 1/2 кадра ... 4 = 1/32), p[i] — поле по участкам
-    const dir = () => ({ d: [f(0), f(1), f(2), f(3), f(4)], p: [pt(0), pt(1), pt(2), pt(3), pt(4)], prev: f(0) });
+    const dir = () => ({ d: [f(0), f(1), f(2), f(3), f(4)], p: [pt(0), pt(1), pt(2), pt(3), pt(4)], q: [pt(0), pt(1), pt(2), pt(3), pt(4)], prev: f(0), tmp: f(0), st: f(0) });
     this.disStride = STRIDE;
+    this.vis = f(0);
+    this.visB = f(0);
     this.fw = dir();
     this.bw = dir();
     this.flow = {};
     for (const [n, D] of [['fw', this.fw], ['bw', this.bw]]) {
       D.d.forEach((t, i) => { this.flow[`${n}_d${i}`] = t; });
       D.p.forEach((t, i) => { this.flow[`${n}_p${i}`] = t; });
+      D.q.forEach((t, i) => { this.flow[`${n}_q${i}`] = t; });
       this.flow[`${n}_prev`] = D.prev;
+      this.flow[`${n}_tmp`] = D.tmp;
+      this.flow[`${n}_st`] = D.st;
     }
+    this.flow.vis = this.vis;
+    this.flow.visB = this.visB;
     this.temporal = false;
     this.diffT = this.target(lv[4][0], lv[4][1], gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST);
     this.readBuf = new Uint8Array(lv[4][0] * lv[4][1] * 4);
@@ -645,13 +821,13 @@ class FrameGen {
     this.draw();
   }
 
-  flowDir(a, b, f) {
+  flowDir(a, b, f, sign) {
     const gl = this.gl;
     const pp = this.p.disPatch;
     const pd = this.p.disDense;
     // Подсказка для самого грубого уровня — движение из прошлой пары кадров
     if (this.temporal) {
-      this.median(f.d[0], f.prev);
+      this.median(f.st, f.prev);
     }
     // Грубые уровни (1/32 и 1/16) — полный перебор блоков: он не теряет быстрое движение камеры.
     // Тонкие уровни — DIS: точно и устойчиво к повторяющимся узорам.
@@ -672,24 +848,71 @@ class FrameGen {
       gl.uniform1i(pp.u.uStride, this.disStride);
       gl.uniform1i(pp.u.uIters, i === 0 ? 12 : 16);
       gl.uniform1f(pp.u.uMinEig, this.minEig);
+      gl.uniform1i(pp.u.uProp, 0);
+      this.bindTex(3, f.q[i].tex, pp.u.uCand);
+      this.draw();
+      // второй проход: распространение от соседей + доуточнение
+      this.pass(pp, f.q[i]);
+      this.bindTex(3, f.p[i].tex, pp.u.uCand);
+      gl.uniform1i(pp.u.uProp, 1);
+      gl.uniform1i(pp.u.uIters, 6);
       this.draw();
       // плотное поле
       this.pass(pd, f.d[i]);
       this.bindTex(0, L.tex, pd.u.uI0);
       this.bindTex(1, b.lum[i].tex, pd.u.uI1);
-      this.bindTex(2, f.p[i].tex, pd.u.uPatch);
-      this.bindTex(3, (init || f.p[i]).tex, pd.u.uInit);
+      this.bindTex(2, f.q[i].tex, pd.u.uPatch);
+      this.bindTex(3, init.tex, pd.u.uInit);
       gl.uniform1i(pd.u.uHasInit, init ? 1 : 0);
       gl.uniform2f(pd.u.uSize, L.w, L.h);
       gl.uniform1f(pd.u.uScale, scale);
       gl.uniform1i(pd.u.uStride, this.disStride);
       this.draw();
     }
+    // доводка: два прохода сглаживания с учётом краёв
+    const pr = this.p.refine;
+    const L0 = a.lum[0];
+    for (let k = 0; k < 2; k++) {
+      const src = k === 0 ? f.d[0] : f.tmp;
+      const dst = k === 0 ? f.tmp : f.d[0];
+      this.pass(pr, dst);
+      this.bindTex(0, src.tex, pr.u.uFlow);
+      this.bindTex(1, L0.tex, pr.u.uI0);
+      this.bindTex(2, b.lum[0].tex, pr.u.uI1);
+      gl.uniform2f(pr.u.uSize, L0.w, L0.h);
+      gl.uniform1f(pr.u.uScale, this.W / L0.w);
+      this.draw();
+    }
+    // стабильность во времени
+    const pt = this.p.temporal;
+    this.pass(pt, f.st);
+    this.bindTex(0, f.d[0].tex, pt.u.uFlow);
+    this.bindTex(1, f.prev.tex, pt.u.uPrevFlow);
+    gl.uniform2f(pt.u.uSize, L0.w, L0.h);
+    gl.uniform2f(pt.u.uFull, this.W, this.H);
+    gl.uniform1f(pt.u.uSign, sign);
+    gl.uniform1i(pt.u.uHasPrev, this.temporal ? 1 : 0);
+    this.draw();
   }
 
   computeFlow(prev, cur) {
-    this.flowDir(prev, cur, this.fw);
-    this.flowDir(cur, prev, this.bw);
+    this.flowDir(prev, cur, this.fw, -1);
+    this.flowDir(cur, prev, this.bw, 1);
+    // карта видимости и её сглаживание
+    const gl = this.gl;
+    const pv = this.p.vis;
+    this.pass(pv, this.vis);
+    this.bindTex(0, this.fw.st.tex, pv.u.uF);
+    this.bindTex(1, this.bw.st.tex, pv.u.uB);
+    gl.uniform2f(pv.u.uSize, this.vis.w, this.vis.h);
+    gl.uniform2f(pv.u.uFull, this.W, this.H);
+    this.draw();
+    const pb = this.p.blur;
+    this.pass(pb, this.visB);
+    this.bindTex(0, this.vis.tex, pb.u.uSrc);
+    this.draw();
+    this.lastPrev = prev;
+    this.lastCur = cur;
     this.temporal = true;
   }
 
@@ -700,13 +923,18 @@ class FrameGen {
     this.pass(p, null);
     this.bindTex(0, prev.rgb.tex, p.u.uPrev);
     this.bindTex(1, (cur || prev).rgb.tex, p.u.uCur);
-    this.bindTex(2, this.fw.d[0].tex, p.u.uF);
-    this.bindTex(3, this.bw.d[0].tex, p.u.uB);
+    this.bindTex(2, this.fw.st.tex, p.u.uF);
+    this.bindTex(3, this.bw.st.tex, p.u.uB);
+    this.bindTex(4, this.visB.tex, p.u.uVis);
+    this.bindTex(5, (this.lastPrev || prev).lum[0].tex, p.u.uG0);
+    this.bindTex(6, (this.lastCur || cur || prev).lum[0].tex, p.u.uG1);
     gl.uniform1f(p.u.uT, t);
     gl.uniform2f(p.u.uSize, this.W, this.H);
     gl.uniform1i(p.u.uMode, copy ? 1 : 0);
     gl.uniform1f(p.u.uFallback, this.fallback);
     gl.uniform1i(p.u.uHyps, this.hyps);
+    gl.uniform1f(p.u.uEdgeR, this.edgeR);
+    gl.uniform1f(p.u.uSharpW, this.sharpW);
     this.draw();
     this.outCount++;
   }
