@@ -10,10 +10,12 @@
 // и показывает кадр сразу, без задержки.
 (() => {
 
-const DUP_MIN = 0.35;      // порог «кадр повторился», в единицах яркости 0..255 (среднее по картинке 1/32)
+const DUP_MIN = 0.6;       // порог «кадр повторился», в единицах яркости 0..255 (по 5% самых изменившихся участков 1/32)
 const CUT_T = 28;          // выше — смена сцены, промежуточный кадр не строим
 const MAX_GAP = 6;         // максимум повторов подряд, который считаем каденсом (30 fps при захвате 120 → 4)
 const MODE_DEBOUNCE = 1500;
+const HIST = 48;           // сколько последних разниц кадров храним для автопорога
+const SLOW_CAPTURE_MS = 25; // захват реже ~40 fps (карта сама отдаёт 30) — дорисовываем по частоте монитора
 
 const VS = `#version 300 es
 void main() {
@@ -149,6 +151,30 @@ void main() {
   o = vec4(mix(m, near, smoothstep(0.10, 0.35, d)), 1.0);
 }`;
 
+/**
+ * Делит историю разниц на две кучки (повторы и новые кадры) двумя средними в лог-шкале.
+ * Возвращает порог между ними или null, если кучек не видно (игра в полной частоте или стоит на месте).
+ */
+function splitThreshold(hist) {
+  if (hist.length < 16) return null;
+  const v = hist.map((d) => Math.log(d + 0.05));
+  let lo = Math.min(...v); let hi = Math.max(...v);
+  if (hi - lo < Math.log(4)) return null;
+  let nl = 0; let nh = 0;
+  for (let it = 0; it < 10; it++) {
+    const mid = (lo + hi) / 2;
+    let sl = 0; let sh = 0; nl = 0; nh = 0;
+    for (const x of v) { if (x < mid) { sl += x; nl++; } else { sh += x; nh++; } }
+    if (!nl || !nh) return null;
+    lo = sl / nl; hi = sh / nh;
+  }
+  // Обе кучки заметные и далеко друг от друга, а «новые» кадры — правда движение, а не шум
+  if (nl < hist.length * 0.3 || nh < hist.length * 0.15) return null;
+  if (hi - lo < Math.log(2)) return null;
+  if (Math.exp(hi) - 0.05 < DUP_MIN * 2) return null;
+  return Math.exp((lo + hi) / 2) - 0.05;
+}
+
 class FrameGen {
   constructor() {
     this.video = null;
@@ -163,7 +189,9 @@ class FrameGen {
     this.mode = 'off';
     this.reported = { mode: 'off', delay: 0 };
     this.modeTimer = 0;
-    this.stats = { gpuMs: 0, outFps: 0, srcFps: 0 };
+    this.stats = { gpuMs: 0, outFps: 0, srcFps: 0, capFps: 0 };
+    this.raf = 0;
+    this.rafTick = this.rafTick.bind(this);
   }
 
   reset() {
@@ -176,6 +204,11 @@ class FrameGen {
     this.cadence = 1;
     this.flowOk = false;
     this.noise = 0;
+    this.diffs = [];
+    this.autoT = null;
+    this.timeMode = false;
+    this.tNew = 0;
+    this.lastT = 0;
     this.lastNow = 0;
     this.frameMs = 1000 / 60;
     this.newCount = 0; this.outCount = 0; this.statT0 = 0;
@@ -205,8 +238,10 @@ class FrameGen {
     if (v) {
       this.reset();
       this.loop();
+      if (!this.raf) this.raf = requestAnimationFrame(this.rafTick);
     } else {
       if (this.vfc) { this.video.cancelVideoFrameCallback(this.vfc); this.vfc = 0; }
+      if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
       this.setMode('off', true);
     }
     return true;
@@ -214,11 +249,14 @@ class FrameGen {
 
   hudText() {
     if (!this.enabled) return '';
+    const cap = Math.round(this.stats.capFps);
     if (this.mode === 'interp') {
       const src = Math.round(this.stats.srcFps);
-      return `ген. кадров ${src}→${Math.round(src * this.cadence)} · +${Math.round(this.cadence * this.frameMs)} мс`;
+      return `ген. кадров ${src}→${Math.round(this.stats.outFps)} · +${Math.round(this.cadence * this.frameMs)} мс`;
     }
-    if (this.mode === 'pass') return 'ген. кадров: не нужна (игра уже в полной частоте)';
+    if (this.mode === 'pass') {
+      return `ген. кадров: повторов нет, игра в полной частоте захвата ${cap} fps (Δ ${this.diffInfo()})`;
+    }
     return 'ген. кадров: ждём картинку';
   }
 
@@ -376,11 +414,25 @@ class FrameGen {
     this.bindTex(1, b.lum[4].tex, p.u.uB);
     this.draw();
     gl.readPixels(0, 0, t.w, t.h, gl.RGBA, gl.UNSIGNED_BYTE, this.readBuf);
-    let fine = 0; let coarse = 0;
+    // fine — среднее по 5% самых изменившихся участков: шум сжатия карты размазан по всему кадру,
+    // а движение в игре сосредоточено, поэтому так повтор и новый кадр различаются даже в спокойных сценах.
+    // coarse — среднее по всему кадру, для смены сцены.
     const px = this.readBuf;
-    for (let i = 0; i < px.length; i += 4) { fine += px[i]; coarse += px[i + 1]; }
     const n = t.w * t.h;
-    return [fine / n / 16, coarse / n / 2];
+    if (!this.hist || this.hist.length !== 256) this.hist = new Uint32Array(256);
+    const hist = this.hist;
+    hist.fill(0);
+    let coarse = 0;
+    for (let i = 0; i < px.length; i += 4) { hist[px[i]]++; coarse += px[i + 1]; }
+    let need = Math.max(3, Math.ceil(n * 0.05));
+    const take = need;
+    let sum = 0;
+    for (let v = 255; v >= 0 && need > 0; v--) {
+      const c = Math.min(hist[v], need);
+      sum += c * v;
+      need -= c;
+    }
+    return [sum / take / 16, coarse / n / 2];
   }
 
   search(prev, cur, lvl, dst, init, radius, step, lambda) {
@@ -473,10 +525,16 @@ class FrameGen {
     }
 
     const [fine, coarse] = this.measure(inc, S[this.curI]);
-    // Шум дешёвых карт (MJPEG) — подстраиваем порог под него
-    const dupT = Math.max(DUP_MIN, this.noise * 3);
+    this.diffs.push(fine);
+    if (this.diffs.length > HIST) this.diffs.shift();
+    // Порог «повтор/новый кадр» подбираем по истории: у 30-кадровой игры разницы
+    // делятся на две кучки — почти ноль (повтор, или шум сжатия карты) и заметно больше (новый кадр).
+    this.autoT = splitThreshold(this.diffs);
+    const dupT = this.autoT !== null ? Math.max(DUP_MIN, this.autoT) : Math.max(DUP_MIN, this.noise * 3);
     const isNew = fine > dupT;
     if (!isNew) this.noise += (fine - this.noise) * 0.05;
+    // Карта сама отдаёт ~30 fps — повторов не будет, дорисовываем между кадрами по частоте монитора
+    this.timeMode = this.cadence <= 1 && this.frameMs > SLOW_CAPTURE_MS;
 
     if (isNew) {
       const gap = this.sinceNew + 1;
@@ -494,7 +552,13 @@ class FrameGen {
       this.hasPrev = true;
       this.newCount++;
 
-      if (this.cadence <= 1) {
+      if (this.cadence <= 1 && this.timeMode) {
+        this.flowOk = coarse < CUT_T;
+        if (this.flowOk) this.computeFlow(S[this.prevI], S[this.curI]);
+        this.output(S[this.prevI], null, 0, true);
+        this.tNew = now;
+        this.lastT = 0;
+      } else if (this.cadence <= 1) {
         this.output(S[this.curI], null, 0, true);
       } else {
         this.flowOk = coarse < CUT_T;
@@ -504,7 +568,9 @@ class FrameGen {
     } else {
       this.sinceNew++;
       const k = this.sinceNew;
-      if (this.cadence <= 1 || !this.hasPrev) {
+      if (this.cadence <= 1 && this.timeMode && this.hasPrev) {
+        // Ложный «повтор» при медленном захвате — ничего не делаем, кадры рисует rafTick
+      } else if (this.cadence <= 1 || !this.hasPrev) {
         // Игра в полной частоте (или стоит на месте) — показываем то, что пришло, без задержки
         this.output(inc, null, 0, true);
       } else if (k < this.cadence) {
@@ -517,6 +583,28 @@ class FrameGen {
       }
     }
     this.tick(t0, now);
+  }
+
+  /** Дорисовка по частоте монитора, когда сама карта отдаёт ~30 fps */
+  rafTick(now) {
+    this.raf = 0;
+    if (!this.enabled) return;
+    this.raf = requestAnimationFrame(this.rafTick);
+    if (!this.timeMode || !this.hasPrev || !this.flowOk || !this.sets || !this.gl) return;
+    const t = (now - this.tNew) / this.frameMs;
+    if (t > 0.12 && t < 0.98 && t - this.lastT > 0.1) {
+      try {
+        this.output(this.sets[this.prevI], this.sets[this.curI], t, false);
+        this.lastT = t;
+      } catch (e) { console.error('[framegen]', e); }
+    }
+  }
+
+  diffInfo() {
+    if (!this.diffs.length) return '—';
+    const v = [...this.diffs].sort((a, b) => a - b);
+    const q = (p) => v[Math.min(v.length - 1, Math.floor(p * v.length))].toFixed(1);
+    return `${q(0.1)}…${q(0.9)}`;
   }
 
   modeOfGaps() {
@@ -536,9 +624,10 @@ class FrameGen {
     if (dt >= 1000) {
       this.stats.srcFps = (this.newCount * 1000) / dt;
       this.stats.outFps = (this.outCount * 1000) / dt;
+      this.stats.capFps = 1000 / this.frameMs;
       this.newCount = 0; this.outCount = 0; this.statT0 = now;
     }
-    this.setMode(this.cadence > 1 ? 'interp' : 'pass');
+    this.setMode(this.cadence > 1 || this.timeMode ? 'interp' : 'pass');
   }
 
   setMode(m, now) {
@@ -560,4 +649,5 @@ class FrameGen {
 }
 
 window.LumoFG = new FrameGen();
+window.LumoFG._splitThreshold = splitThreshold;
 })();
