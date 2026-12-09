@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 const { setupStudio } = require('./outputs');
+const updater = require('./updater');
 
 const APP_NAME = 'Lumo';
 
@@ -78,6 +79,30 @@ app.on('before-quit', () => {
   for (const r of recordings.values()) r.stream.end();
   recordings.clear();
 });
+
+/* ---------- Обновления (GitHub Releases) ---------- */
+let updating = false;
+ipcMain.handle('update:check', async () => {
+  try { return { ok: true, result: await updater.check() }; } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('update:install', async () => {
+  if (updating) return { ok: false, error: 'обновление уже скачивается' };
+  updating = true;
+  try {
+    const r = await updater.install((done, total) => {
+      if (win && !win.isDestroyed()) win.webContents.send('update:progress', { done, total });
+    });
+    return { ok: true, result: r };
+  } catch (e) {
+    updating = false;
+    return { ok: false, error: e.message };
+  }
+});
+ipcMain.handle('update:open', (_e, url) => {
+  const u = typeof url === 'string' && /^https:\/\/github\.com\/Baramobatare-hash\/lumo\//i.test(url) ? url : updater.RELEASES_PAGE;
+  shell.openExternal(u);
+});
+ipcMain.handle('app:version', () => app.getVersion());
 
 /* ---------- Окно ---------- */
 ipcMain.handle('win:toggle-fullscreen', () => {

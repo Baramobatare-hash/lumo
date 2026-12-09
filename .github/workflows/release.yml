@@ -1,0 +1,96 @@
+# Выпуск версии: push тега вида v1.3.0 (версия должна совпадать с version в package.json).
+# Собирает аудиомодуль, программу, установщик Inno Setup, переносной zip и SHA256SUMS.txt
+# и публикует всё в GitHub Releases. Оттуда Lumo берёт обновления: кнопка «Обновить» скачивает
+# Lumo-Setup-<версия>.exe, сверяет его с SHA256SUMS.txt и ставит поверх. Подробности — RELEASING.md.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Проверка версии
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw -Encoding UTF8 | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") {
+            Write-Error "Тег $env:GITHUB_REF_NAME не совпадает с версией v$v в package.json"
+            exit 1
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Сборка
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Проверка файлов
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          foreach ($f in "dist/Lumo-Setup-$v.exe", "dist/Lumo-Portable-$v.zip", "dist/SHA256SUMS.txt") {
+            if (-not (Test-Path $f)) { Write-Error "Нет файла $f"; exit 1 }
+          }
+          Get-Content dist/SHA256SUMS.txt
+
+      # Описание релиза: раздел «## Версия X.Y.Z» из CHANGELOG.md
+      - name: Описание релиза
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          $lines = Get-Content CHANGELOG.md -Encoding utf8
+          $body = @()
+          $start = ($lines | Select-String -Pattern "^## Версия $([regex]::Escape($v))\b" | Select-Object -First 1).LineNumber
+          if ($start) {
+            $rest = $lines[$start..($lines.Count - 1)]
+            $end = ($rest | Select-String -Pattern '^## ' | Select-Object -First 1).LineNumber
+            if ($end) { $rest = $rest[0..($end - 2)] }
+            $body += $rest
+          } else { $body += "Lumo $v" }
+          $body += ''
+          $body += '**Скачать:** `Lumo-Setup-' + $v + '.exe` — установщик (обновляется сам), `Lumo-Portable-' + $v + '.zip` — без установки.'
+          $body += ''
+          $body += 'Проверка файлов: `Get-FileHash <файл> -Algorithm SHA256` и сравнение с SHA256SUMS.txt.'
+          $body | Out-File notes.md -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumo-${{ steps.ver.outputs.version }}
+          path: |
+            dist/Lumo-Setup-*.exe
+            dist/Lumo-Portable-*.zip
+            dist/SHA256SUMS.txt
+            notes.md
+            build.log
+
+      - name: GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Lumo ${{ steps.ver.outputs.version }}
+          body_path: notes.md
+          # В релизе должен быть ровно один Lumo-Setup-*.exe и SHA256SUMS.txt — по ним обновляется программа
+          files: |
+            dist/Lumo-Setup-*.exe
+            dist/Lumo-Portable-*.zip
+            dist/SHA256SUMS.txt

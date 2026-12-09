@@ -104,6 +104,14 @@ if ($iscc) {
     Write-Host "Inno Setup не найден — установщик пропущен. Скачать: https://jrsoftware.org/isdl.php" -ForegroundColor Yellow
 }
 
+# 7. Контрольные суммы — по ним программа проверяет скачанное обновление
+$sumsFile = Join-Path $distRoot 'SHA256SUMS.txt'
+$sums = Get-ChildItem $distRoot -File |
+    Where-Object { $_.Name -in @("Lumo-Setup-$version.exe", "Lumo-Portable-$version.zip") } |
+    ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
+[IO.File]::WriteAllLines($sumsFile, [string[]]$sums)
+Write-Host "Контрольные суммы: $sumsFile" -ForegroundColor Green
+
 Write-Host ""
 Write-Host "Готово!" -ForegroundColor Green
 Get-ChildItem $distRoot -File | ForEach-Object { Write-Host ("  {0}  ({1:N1} МБ)" -f $_.Name, ($_.Length / 1MB)) }

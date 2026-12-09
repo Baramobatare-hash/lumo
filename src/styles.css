@@ -63,6 +63,14 @@ video {
 .live video { opacity: 1; }
 .fit-cover video { object-fit: cover; }
 .fit-fill video { object-fit: fill; }
+/* Генерация кадров: холст поверх видео, видно только в эфире */
+#fgCanvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; background: #000; display: none; pointer-events: none;
+}
+.live #fgCanvas.on { display: block; }
+.fit-cover #fgCanvas { object-fit: cover; }
+.fit-fill #fgCanvas { object-fit: fill; }
 .ui-hidden .stage { cursor: none; }
 
 .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }

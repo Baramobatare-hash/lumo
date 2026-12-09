@@ -4,3 +4,8 @@ native/bin/
 native/**/obj/
 native/**/bin/
 build.log
+*.log
+# старые копии времён Nova Capture и резервные копии
+native/NovaAudio/
+installer/NovaCapture.iss
+_backup_before_framegen/

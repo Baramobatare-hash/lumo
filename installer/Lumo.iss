@@ -2,7 +2,7 @@
 #define AppName "Lumo"
 ; Версию передаёт build.ps1 (/DAppVersion=…) из package.json; значение ниже — для ручной сборки
 #ifndef AppVersion
-  #define AppVersion "1.1.0"
+  #define AppVersion "1.3.0"
 #endif
 #define AppExe "Lumo.exe"
 #define AppSrc "..\dist\electron\Lumo-win32-x64"

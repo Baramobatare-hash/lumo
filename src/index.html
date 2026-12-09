@@ -19,6 +19,7 @@
 
   <main class="stage" id="stage">
     <video id="video" autoplay playsinline muted></video>
+    <canvas id="fgCanvas"></canvas>
     <canvas id="ovl" width="1920" height="1080"></canvas>
     <div id="editLayer"></div>
     <div class="edit-bar" id="editBar">Перетаскивай источники мышкой, тяни за уголок — меняется размер <button class="btn small accent" id="btnEditDone">Готово</button></div>
@@ -101,6 +102,7 @@
           <button data-fit="fill">Растянуть</button>
         </div>
       </div>
+      <label class="switch"><input type="checkbox" id="chkFG"><i></i><span>Генерация кадров (30 → 60 fps)<br><small>Для игр с 30 fps: дорисовывает промежуточные кадры. Картинка отстаёт ещё на ~33 мс. Если игра уже идёт в 60 fps, ничего не меняет. Клавиша G.</small></span></label>
     </div>
 
     <div class="group">
@@ -133,6 +135,17 @@
     </div>
 
     <div class="group">
+      <div class="group-title">Обновления</div>
+      <div class="field"><span id="updVersion">Версия —</span>
+        <div class="row">
+          <button class="btn" id="btnUpdate">Проверить обновления</button>
+        </div>
+        <small class="hint" id="updState">Обновления приходят с GitHub: скачивается установщик, проверяется контрольная сумма, Lumo перезапускается сам.</small>
+      </div>
+      <label class="switch"><input type="checkbox" id="chkUpdAuto"><i></i><span>Проверять обновления при запуске</span></label>
+    </div>
+
+    <div class="group">
       <div class="group-title">Горячие клавиши</div>
       <div class="keys">
         <div><kbd>Пробел</kbd>старт / стоп</div>
@@ -141,6 +154,7 @@
         <div><kbd>↑</kbd><kbd>↓</kbd>громкость</div>
         <div><kbd>S</kbd>скриншот</div>
         <div><kbd>R</kbd>запись</div>
+        <div><kbd>G</kbd>генерация кадров</div>
       </div>
       <p class="note">Скриншоты — в «Изображения\Lumo», записи — в «Видео\Lumo».</p>
     </div>
@@ -210,6 +224,7 @@
   </aside>
   <div class="toasts" id="toasts"></div>
 </div>
+<script src="framegen.js"></script>
 <script src="renderer.js"></script>
 <script src="studio.js"></script>
 </body>

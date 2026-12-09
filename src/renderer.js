@@ -17,7 +17,8 @@ const el = {
   recTime: $('#recTime'), flash: $('#flash'), toasts: $('#toasts'),
   selVideo: $('#selVideo'), selPreset: $('#selPreset'), selAudio: $('#selAudio'), selOutput: $('#selOutput'),
   segFit: $('#segFit'), selEngine: $('#selEngine'), segBuffer: $('#segBuffer'), chkExclusive: $('#chkExclusive'),
-  chkLowLat: $('#chkLowLat'), chkAuto: $('#chkAuto'), chkTop: $('#chkTop'), chkHud: $('#chkHud'),
+  chkLowLat: $('#chkLowLat'), chkFG: $('#chkFG'),
+  btnUpdate: $('#btnUpdate'), updState: $('#updState'), updVersion: $('#updVersion'), chkUpdAuto: $('#chkUpdAuto'), chkAuto: $('#chkAuto'), chkTop: $('#chkTop'), chkHud: $('#chkHud'),
 };
 
 /* ================= Настройки ================= */
@@ -41,6 +42,9 @@ const DEFAULTS = {
   lowLatency: true, autostart: true, onTop: false, showHud: true,
   // прямой звук (WASAPI)
   engine: 'native', nCapId: '', nRenId: '', bufferMs: 20, exclusive: false,
+  // генерация кадров в превью
+  frameGen: false,
+  updateAuto: true,
 };
 const S = loadSettings();
 
@@ -63,6 +67,7 @@ const st = {
   recorder: null, recStartedAt: 0, recTimer: 0,
   retryTimer: 0, errorTitle: '', errorText: '',
   recExtra: null,
+  fgDelay: 0, // на сколько мс генерация кадров задерживает картинку — на столько же задерживаем звук
 };
 
 // Аудиомодуль LumoAudio.exe: null — ещё не проверяли, true/false — есть/нет
@@ -424,7 +429,7 @@ async function startNativeAudio() {
     return true;
   }
   const r = await api.audio.start({
-    capture: S.nCapId, render: S.nRenId, bufferMs: S.bufferMs, gain: currentGain(), exclusive: S.exclusive,
+    capture: S.nCapId, render: S.nRenId, bufferMs: Math.min(200, S.bufferMs + st.fgDelay), gain: currentGain(), exclusive: S.exclusive,
   });
   if (!r.ok) {
     const busy = /0x8889000A|in use|используется/i.test(r.error || '');
@@ -583,7 +588,126 @@ function renderHud() {
   } else {
     text += ' · без звука';
   }
+  const fg = window.LumoFG && window.LumoFG.hudText();
+  if (fg) text += ` · ${fg}`;
   hud.textContent = text;
+}
+
+/* ================= Генерация кадров ================= */
+
+const fg = window.LumoFG;
+if (fg) {
+  fg.attach(video, $('#fgCanvas'));
+  fg.onError = (why) => {
+    S.frameGen = false;
+    saveSettings();
+    el.chkFG.checked = false;
+    toast(`Генерация кадров выключена: ${why}`, 'err');
+  };
+  // Картинка отстаёт на один кадр игры — сдвигаем прямой звук на столько же, чтобы не обгонял
+  fg.onMode((mode, delay) => {
+    if (delay === st.fgDelay) return;
+    st.fgDelay = delay;
+    renderHud();
+    if (native.running && st.phase === 'live') retuneNativeAudio();
+  });
+}
+
+async function retuneNativeAudio() {
+  clearTimeout(native.restartTimer);
+  native.running = false;
+  native.info = null;
+  api.audio.stop();
+  if (!(await startNativeAudio())) toast('Не удалось подстроить звук под генерацию кадров', 'warn');
+}
+
+function applyFrameGen(announce) {
+  el.chkFG.checked = S.frameGen;
+  if (!fg) return;
+  if (!fg.setEnabled(S.frameGen) && S.frameGen) {
+    S.frameGen = false;
+    el.chkFG.checked = false;
+    saveSettings();
+    toast(`Генерация кадров недоступна: ${fg.failed || 'нет WebGL2'}`, 'err');
+    return;
+  }
+  if (announce) toast(S.frameGen ? 'Генерация кадров включена' : 'Генерация кадров выключена', 'info');
+}
+
+function toggleFrameGen() {
+  S.frameGen = !S.frameGen;
+  saveSettings();
+  applyFrameGen(true);
+}
+
+/* ================= Обновления ================= */
+
+const upd = { info: null, busy: false };
+
+function setUpdState(text) { el.updState.textContent = text; }
+
+function renderUpdate() {
+  const i = upd.info;
+  el.btnUpdate.disabled = upd.busy;
+  if (upd.busy) return;
+  if (i && i.available) el.btnUpdate.textContent = i.canInstall ? `Обновить до ${i.latest}` : `Скачать ${i.latest}`;
+  else el.btnUpdate.textContent = 'Проверить обновления';
+}
+
+async function checkUpdates(manual) {
+  if (upd.busy || !api.update) return;
+  upd.busy = true;
+  renderUpdate();
+  if (manual) setUpdState('Проверяю…');
+  const r = await api.update.check();
+  upd.busy = false;
+  if (!r.ok) {
+    if (manual) setUpdState(`Не удалось проверить: ${r.error}`);
+    renderUpdate();
+    return;
+  }
+  upd.info = r.result;
+  const i = upd.info;
+  if (i.available) {
+    setUpdState(i.canInstall
+      ? `Вышла версия ${i.latest}. Нажми «Обновить» — Lumo скачает её и перезапустится.`
+      : `Вышла версия ${i.latest}. Это переносная версия — скачай новую со страницы релиза.`);
+    toast(`Доступна Lumo ${i.latest}`, 'info', { label: i.canInstall ? 'Обновить' : 'Скачать', fn: updateNow });
+  } else {
+    setUpdState(`Установлена последняя версия (${i.current}).`);
+  }
+  renderUpdate();
+}
+
+async function updateNow() {
+  const i = upd.info;
+  if (!i || !i.available) return checkUpdates(true);
+  if (!i.canInstall) { api.update.open(i.page); return; }
+  if (app.classList.contains('streaming')) {
+    return toast('Идёт эфир — обнови Lumo после него', 'warn');
+  }
+  upd.busy = true;
+  renderUpdate();
+  el.btnUpdate.textContent = 'Скачиваю…';
+  setUpdState('Скачиваю установщик…');
+  const r = await api.update.install();
+  if (!r.ok) {
+    upd.busy = false;
+    setUpdState(`Обновление не удалось: ${r.error}`);
+    toast(`Обновление не удалось: ${r.error}`, 'err');
+    renderUpdate();
+    return;
+  }
+  setUpdState(`Ставлю версию ${r.result.version} — Lumo перезапустится через пару секунд…`);
+}
+
+if (api.update) {
+  api.update.onProgress(({ done, total }) => {
+    if (!upd.busy) return;
+    const mb = (n) => (n / 1048576).toFixed(0);
+    el.btnUpdate.textContent = total ? `Скачиваю… ${Math.floor((done / total) * 100)}%` : 'Скачиваю…';
+    setUpdState(total ? `Скачано ${mb(done)} из ${mb(total)} МБ` : `Скачано ${mb(done)} МБ`);
+  });
 }
 
 /* ================= Скриншот ================= */
@@ -854,6 +978,9 @@ el.chkLowLat.addEventListener('change', () => { S.lowLatency = el.chkLowLat.chec
 el.chkAuto.addEventListener('change', () => { S.autostart = el.chkAuto.checked; saveSettings(); });
 el.chkTop.addEventListener('change', () => { S.onTop = el.chkTop.checked; saveSettings(); api.setOnTop(S.onTop); });
 el.chkHud.addEventListener('change', () => { S.showHud = el.chkHud.checked; saveSettings(); applyHud(); });
+el.btnUpdate.addEventListener('click', () => (upd.info && upd.info.available ? updateNow() : checkUpdates(true)));
+el.chkUpdAuto.addEventListener('change', () => { S.updateAuto = el.chkUpdAuto.checked; saveSettings(); });
+el.chkFG.addEventListener('change', () => { S.frameGen = el.chkFG.checked; saveSettings(); applyFrameGen(false); });
 
 // Горячие клавиши (по физическим кнопкам — работают и на русской раскладке)
 document.addEventListener('keydown', (e) => {
@@ -866,6 +993,7 @@ document.addEventListener('keydown', (e) => {
     case 'KeyM': toggleMute(); break;
     case 'KeyS': screenshot(); break;
     case 'KeyR': toggleRec(); break;
+    case 'KeyG': toggleFrameGen(); break;
     case 'Space': togglePower(); break;
     case 'ArrowUp': setVolume(S.volume + 0.05); break;
     case 'ArrowDown': setVolume(S.volume - 0.05); break;
@@ -900,6 +1028,13 @@ window.NovaCore = {
   el.chkHud.checked = S.showHud;
   if (S.onTop) api.setOnTop(true);
   applyEngineUi();
+  applyFrameGen(false);
+  el.chkUpdAuto.checked = S.updateAuto;
+  if (api.update) {
+    api.update.version().then((v) => { el.updVersion.textContent = `Версия ${v}`; }).catch(() => {});
+    if (S.updateAuto) setTimeout(() => checkUpdates(false), 6000);
+  }
+  renderUpdate();
 
   setPhase('idle');
   meterLoop();

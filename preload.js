@@ -34,6 +34,13 @@ contextBridge.exposeInMainWorld('api', {
     onSound: (cb) => ipcRenderer.on('ov:sound', (_e, m) => cb(m)),
     onError: (cb) => ipcRenderer.on('ov:error', (_e, m) => cb(m)),
   },
+  update: {
+    version: () => ipcRenderer.invoke('app:version'),
+    check: () => ipcRenderer.invoke('update:check'),
+    install: () => ipcRenderer.invoke('update:install'),
+    open: (url) => ipcRenderer.invoke('update:open', url),
+    onProgress: (cb) => ipcRenderer.on('update:progress', (_e, m) => cb(m)),
+  },
   audio: {
     list: () => ipcRenderer.invoke('audio:list'),
     start: (opts) => ipcRenderer.invoke('audio:start', opts),
