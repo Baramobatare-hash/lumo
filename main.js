@@ -154,11 +154,15 @@ ipcMain.handle('rec:chunk', (_e, id, data) => new Promise((resolve, reject) => {
   r.stream.write(Buffer.from(data), (err) => (err ? reject(err) : resolve(true)));
 }));
 
-ipcMain.handle('rec:stop', (_e, id) => new Promise((resolve) => {
+ipcMain.handle('rec:stop', (_e, id, discard) => new Promise((resolve) => {
   const r = recordings.get(id);
   if (!r) return resolve(null);
   recordings.delete(id);
-  r.stream.end(() => resolve(r.file));
+  r.stream.end(() => {
+    // Пустой файл (формат не записал ни кадра) не оставляем
+    if (discard) { fs.rm(r.file, { force: true }, () => resolve(null)); return; }
+    resolve(r.file);
+  });
 }));
 
 ipcMain.handle('shell:show', (_e, file) => {

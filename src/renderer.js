@@ -747,10 +747,12 @@ function toggleRec() {
   else startRecording();
 }
 
-async function startRecording() {
+async function startRecording(skip = 0) {
   if (st.phase !== 'live') return toast('Сначала запусти трансляцию', 'warn');
 
-  const mime = MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+  // skip — сколько подходящих форматов пропустить (если первый не пишет данные, пробуем следующий)
+  const mime = MIME_CANDIDATES.filter((m) => MediaRecorder.isTypeSupported(m))[skip] || '';
+  if (skip && !mime) return toast('Запись не удалась: ни один формат не пишет данные', 'err');
   const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
   const h = video.videoHeight || 1080;
   const videoBitsPerSecond = h >= 2000 ? 45e6 : h >= 1400 ? 28e6 : h >= 1000 ? 16e6 : 8e6;
@@ -796,18 +798,31 @@ async function startRecording() {
   st.recExtra = null;
   let queue = Promise.resolve();
 
+  let gotData = false;
   rec.ondataavailable = (e) => {
     if (!e.data || !e.data.size) return;
+    gotData = true;
     const blob = e.data;
     queue = queue.then(async () => api.recChunk(id, await blob.arrayBuffer())).catch((err) => console.error(err));
   };
+  let retry = false;
   rec.onstop = async () => {
     if (extra) extra.getTracks().forEach((t) => t.stop());
     if (prog) window.NovaStudio.releaseProgram('rec');
     await queue;
-    const file = await api.recStop(id);
-    if (file) toast('Запись сохранена', 'ok', { label: 'Показать', fn: () => api.showInFolder(file) });
+    const file = await api.recStop(id, !gotData);
+    if (retry) return;
+    if (file && gotData) toast('Запись сохранена', 'ok', { label: 'Показать', fn: () => api.showInFolder(file) });
+    else toast('Запись пустая — формат не записал ни кадра', 'err');
   };
+  // Некоторые видеокарты и драйверы «принимают» MP4, но не отдают ни байта — тогда переключаемся на другой формат
+  setTimeout(() => {
+    if (gotData || st.recorder !== rec) return;
+    retry = true;
+    stopRecording();
+    toast(`Формат ${mime || 'по умолчанию'} не пишет — пробую другой`, 'warn');
+    setTimeout(() => startRecording(skip + 1), 300);
+  }, 3500);
   rec.onerror = (e) => toast(`Ошибка записи: ${e.error ? e.error.message : 'неизвестно'}`, 'err');
 
   rec.start(1000);

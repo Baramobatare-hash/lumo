@@ -9,7 +9,7 @@ contextBridge.exposeInMainWorld('api', {
   saveScreenshot: (buf) => ipcRenderer.invoke('shot:save', buf),
   recStart: (ext) => ipcRenderer.invoke('rec:start', ext),
   recChunk: (id, buf) => ipcRenderer.invoke('rec:chunk', id, buf),
-  recStop: (id) => ipcRenderer.invoke('rec:stop', id),
+  recStop: (id, discard) => ipcRenderer.invoke('rec:stop', id, !!discard),
   showInFolder: (file) => ipcRenderer.invoke('shell:show', file),
   onFullscreen: (cb) => ipcRenderer.on('win:fullscreen', (_e, v) => cb(v)),
   studio: {

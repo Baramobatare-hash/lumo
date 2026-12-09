@@ -66,6 +66,7 @@ uniform float uLambda;
 uniform vec2 uSize;
 uniform vec2 uScale;
 
+vec2 gRef = vec2(0.0);
 float cost(ivec2 q, vec2 d) {
   float s = 0.0;
   ivec2 hi = ivec2(uSize) - 1;
@@ -77,13 +78,16 @@ float cost(ivec2 q, vec2 d) {
       s += abs(a - b);
     }
   }
-  return s + uLambda * length(d);
+  // Штраф за отклонение от плавного движения (с грубого уровня), а не от нуля:
+  // в однообразных текстурах так не появляются «дикие» векторы
+  return s + uLambda * length(d - gRef);
 }
 
 void main() {
   ivec2 q = ivec2(gl_FragCoord.xy);
   vec2 uv = gl_FragCoord.xy / uSize;
   vec2 best = vec2(0.0);
+  if (uHasInit == 1) gRef = texture(uInit, uv).xy / uScale;
   float bc = cost(q, best);
   if (uHasInit == 1) {
     vec2 px = 2.0 / uSize;
@@ -109,6 +113,103 @@ void main() {
     }
   }
   o = vec4(best * uScale, bc, 1.0);
+}`;
+
+// ---------- Оптический поток DIS (Dense Inverse Search, Kroeger et al. 2016) ----------
+// 1) Для каждого участка 8×8 уточняем движение методом Лукаса–Канаде (обратная композиция)
+//    с нормировкой по средней яркости — устойчиво к повторяющимся узорам и смене освещения.
+const FS_DIS_PATCH = HEAD + `
+uniform sampler2D uI0;
+uniform sampler2D uI1;
+uniform sampler2D uInit;
+uniform int uHasInit;
+uniform vec2 uSize;
+uniform float uScale;
+uniform int uStride;
+uniform int uIters;
+uniform float uMinEig;
+float L0(ivec2 p) { return texelFetch(uI0, clamp(p, ivec2(0), ivec2(uSize) - 1), 0).r; }
+void main() {
+  ivec2 org = min(ivec2(gl_FragCoord.xy) * uStride, ivec2(uSize) - 8);
+  org = max(org, ivec2(0));
+  vec2 center = vec2(org) + 4.0;
+  vec2 u = vec2(0.0);
+  if (uHasInit == 1) u = texture(uInit, center / uSize).xy / uScale;
+  vec2 u0 = u;
+  float T[64]; float GX[64]; float GY[64];
+  float mT = 0.0; float h11 = 0.0; float h12 = 0.0; float h22 = 0.0;
+  for (int y = 0; y < 8; y++) {
+    for (int x = 0; x < 8; x++) {
+      ivec2 p = org + ivec2(x, y);
+      int i = y * 8 + x;
+      float gx = 0.5 * (L0(p + ivec2(1, 0)) - L0(p - ivec2(1, 0)));
+      float gy = 0.5 * (L0(p + ivec2(0, 1)) - L0(p - ivec2(0, 1)));
+      T[i] = L0(p); GX[i] = gx; GY[i] = gy;
+      mT += T[i]; h11 += gx * gx; h12 += gx * gy; h22 += gy * gy;
+    }
+  }
+  mT /= 64.0;
+  h11 += 1e-4; h22 += 1e-4;
+  float det = h11 * h22 - h12 * h12;
+  // Однотонный участок (небо, заливка) — уточнять не по чему, оставляем подсказку с грубого уровня
+  float tr = h11 + h22;
+  float lmin = 0.5 * (tr - sqrt(max(tr * tr - 4.0 * det, 0.0)));
+  int iters = lmin < uMinEig ? 0 : uIters;
+  for (int it = 0; it < iters; it++) {
+    float Iw[64]; float mI = 0.0;
+    for (int y = 0; y < 8; y++) {
+      for (int x = 0; x < 8; x++) {
+        int i = y * 8 + x;
+        Iw[i] = texture(uI1, (vec2(org + ivec2(x, y)) + 0.5 + u) / uSize).r;
+        mI += Iw[i];
+      }
+    }
+    mI /= 64.0;
+    vec2 b = vec2(0.0);
+    for (int i = 0; i < 64; i++) {
+      float d = (Iw[i] - mI) - (T[i] - mT);
+      b += vec2(GX[i], GY[i]) * d;
+    }
+    vec2 du = vec2(h22 * b.x - h12 * b.y, -h12 * b.x + h11 * b.y) / det;
+    u -= du;
+    if (dot(du, du) < 1e-6) break;
+  }
+  // Ушли слишком далеко от подсказки — не верим, оставляем подсказку
+  if (length(u - u0) > 8.0) u = u0;
+  o = vec4(u * uScale, 0.0, 1.0);
+}`;
+
+// 2) Плотное поле: каждый пиксель берёт движение накрывающих его участков с весом
+//    по тому, насколько хорошо это движение объясняет именно этот пиксель.
+const FS_DIS_DENSE = HEAD + `
+uniform sampler2D uI0;
+uniform sampler2D uI1;
+uniform sampler2D uPatch;
+uniform sampler2D uInit;
+uniform int uHasInit;
+uniform vec2 uSize;
+uniform float uScale;
+uniform int uStride;
+void main() {
+  ivec2 x = ivec2(gl_FragCoord.xy);
+  ivec2 grid = textureSize(uPatch, 0);
+  float i0 = texelFetch(uI0, x, 0).r;
+  vec2 acc = vec2(0.0); float ws = 0.0;
+  ivec2 top = x / uStride;
+  for (int dy = 0; dy <= 2; dy++) {
+    for (int dx = 0; dx <= 2; dx++) {
+      ivec2 pid = top - ivec2(dx, dy);
+      if (any(lessThan(pid, ivec2(0))) || any(greaterThanEqual(pid, grid))) continue;
+      ivec2 org = max(min(pid * uStride, ivec2(uSize) - 8), ivec2(0));
+      if (any(lessThan(x, org)) || any(greaterThanEqual(x, org + 8))) continue;
+      vec2 u = texelFetch(uPatch, pid, 0).xy / uScale;
+      float d = abs(texture(uI1, (vec2(x) + 0.5 + u) / uSize).r - i0) * 255.0;
+      float w = 1.0 / max(1.0, d);
+      acc += u * w; ws += w;
+    }
+  }
+  vec2 u = ws > 0.0 ? acc / ws : (uHasInit == 1 ? texture(uInit, (vec2(x) + 0.5) / uSize).xy / uScale : vec2(0.0));
+  o = vec4(u * uScale, 0.0, 1.0);
 }`;
 
 // Векторная медиана 3×3 — убирает одиночные «дикие» векторы
@@ -145,6 +246,8 @@ uniform sampler2D uB;
 uniform float uT;
 uniform vec2 uSize;
 uniform int uMode;
+uniform float uFallback;
+uniform int uHyps;
 
 bool inside(vec2 u) { return all(greaterThanEqual(u, vec2(0.0))) && all(lessThanEqual(u, vec2(1.0))); }
 
@@ -170,34 +273,46 @@ void main() {
     return;
   }
   // Три гипотезы, откуда взять пиксель: формула Super SloMo (оба направления), только прямое,
-  // только обратное движение. Берём ту, где выборки из двух кадров лучше всего совпадают.
+  // только обратное движение. Каждую оцениваем по небольшому участку вокруг пикселя, а не по одной точке,
+  // и смешиваем мягко по весам — иначе соседние пиксели выбирают разное и картинка «сыплется».
   vec2 h0[3]; vec2 h1[3];
   h0[0] = -(1.0 - t) * t * F + t * t * B;  h1[0] = (1.0 - t) * (1.0 - t) * F - t * (1.0 - t) * B;
   h0[1] = -t * F;                          h1[1] = (1.0 - t) * F;
   h0[2] = t * B;                           h1[2] = -(1.0 - t) * B;
-  float best = 1e9; vec3 ra = p0; vec3 rb = p1; bool va = true; bool vb = true;
+  vec2 offs[5];
+  offs[0] = vec2(0.0); offs[1] = vec2(2.0, 0.0); offs[2] = vec2(-2.0, 0.0); offs[3] = vec2(0.0, 2.0); offs[4] = vec2(0.0, -2.0);
+  vec3 acc = vec3(0.0); float wsum = 0.0;
   for (int i = 0; i < 3; i++) {
+    if (i >= uHyps) break;
     vec2 ua = uv + h0[i] * px;
     vec2 ub = uv + h1[i] * px;
     bool okA = inside(ua) && !(length(h0[i]) > 1.5 && hudAt(ua, texture(uF, ua).xy, uPrev, uCur, px));
     bool okB = inside(ub) && !(length(h1[i]) > 1.5 && hudAt(ub, texture(uB, ub).xy, uCur, uPrev, px));
     vec3 a = texture(uPrev, ua).rgb;
     vec3 b = texture(uCur, ub).rgb;
-    // Если одна из выборок негодна, гипотеза хуже, но не исключена
-    float e = length(a - b) + (okA ? 0.0 : 0.5) + (okB ? 0.0 : 0.5) + 0.002 * float(i);
-    if (e < best) { best = e; ra = a; rb = b; va = okA; vb = okB; }
+    float e = 0.0;
+    for (int k = 0; k < 5; k++) e += length(texture(uPrev, ua + offs[k] * px).rgb - texture(uCur, ub + offs[k] * px).rgb);
+    e /= 5.0;
+    vec3 c;
+    if (okA && okB) {
+      // Участки совпадают — смешиваем по времени; не совпадают (перекрытие) — плавно уходим к ближнему кадру
+      c = mix(mix(a, b, t), t < 0.5 ? a : b, smoothstep(0.10, 0.35, e));
+    } else if (okA) { c = a; e += 0.15; }
+    else if (okB) { c = b; e += 0.15; }
+    else { c = t < 0.5 ? p0 : p1; e += 0.5; }
+    float w = exp(-e * 30.0) + 1e-6;
+    acc += c * w; wsum += w;
   }
-  vec3 outc;
-  if (va && vb) {
-    // Совпали — смешиваем по времени; не совпали (перекрытие) — берём ближайший по времени
-    outc = mix(mix(ra, rb, t), t < 0.5 ? ra : rb, smoothstep(0.12, 0.40, length(ra - rb)));
-  } else if (va) {
-    outc = ra;
-  } else if (vb) {
-    outc = rb;
-  } else {
-    outc = t < 0.5 ? p0 : p1;
-  }
+  // Запасной вариант «не дорисовывать»: если ни одна гипотеза не сошлась (повторяющийся узор,
+  // быстрое приближение, перекрытие), здесь лучше честно показать ближайший настоящий кадр,
+  // чем размазанную или «рваную» картинку. Локально это лёгкий рывок вместо искажения.
+  float wfb = exp(-uFallback * 30.0);
+  acc += (t < 0.5 ? p0 : p1) * wfb; wsum += wfb;
+  vec3 outc = acc / wsum;
+  // У краёв кадра движение считается плохо (часть картинки только въезжает) — там без фокусов
+  float edge = min(min(uv.x, 1.0 - uv.x) * uSize.x, min(uv.y, 1.0 - uv.y) * uSize.y);
+  float need = length(F) * 0.6 + 6.0;
+  outc = mix(t < 0.5 ? p0 : p1, outc, smoothstep(need * 0.5, need, edge));
   o = vec4(outc, 1.0);
 }`;
 
@@ -240,6 +355,9 @@ class FrameGen {
     this.reported = { mode: 'off', delay: 0 };
     this.modeTimer = 0;
     this.stats = { gpuMs: 0, outFps: 0, srcFps: 0, capFps: 0 };
+    this.fallback = 0.10;
+    this.hyps = 3;
+    this.minEig = 0.002; // ниже — чаще показываем настоящий кадр вместо сомнительного дорисованного
     this.raf = 0;
     this.rafTick = this.rafTick.bind(this);
   }
@@ -331,6 +449,8 @@ class FrameGen {
         diff: this.program(FS_DIFF),
         search: this.program(FS_SEARCH),
         median: this.program(FS_MEDIAN),
+        disPatch: this.program(FS_DIS_PATCH),
+        disDense: this.program(FS_DIS_DENSE),
         out: this.program(FS_OUT),
       };
       this.readBuf = null;
@@ -412,10 +532,20 @@ class FrameGen {
     this.sets = [set(), set(), set()];
     const f = (i) => this.target(lv[i][0], lv[i][1], gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR);
     // уровни: 0→1/2, 1→1/4, 2→1/8, 3→1/16, 4→1/32
-    const dir = () => ({ f32: f(4), f16: f(3), f8: f(2), f4: f(1), f4s: f(1), f4m: f(1) });
+    const STRIDE = 4;
+    const grid = (i) => [Math.max(1, Math.ceil((lv[i][0] - 8) / STRIDE) + 1), Math.max(1, Math.ceil((lv[i][1] - 8) / STRIDE) + 1)];
+    const pt = (i) => { const [w, h] = grid(i); return this.target(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.NEAREST); };
+    // d[i] — плотное поле на уровне i (0 = 1/2 кадра ... 4 = 1/32), p[i] — поле по участкам
+    const dir = () => ({ d: [f(0), f(1), f(2), f(3), f(4)], p: [pt(0), pt(1), pt(2), pt(3), pt(4)], prev: f(0) });
+    this.disStride = STRIDE;
     this.fw = dir();
     this.bw = dir();
-    this.flow = { ...Object.fromEntries(Object.entries(this.fw).map(([k, v]) => [`fw_${k}`, v])), ...Object.fromEntries(Object.entries(this.bw).map(([k, v]) => [`bw_${k}`, v])) };
+    this.flow = {};
+    for (const [n, D] of [['fw', this.fw], ['bw', this.bw]]) {
+      D.d.forEach((t, i) => { this.flow[`${n}_d${i}`] = t; });
+      D.p.forEach((t, i) => { this.flow[`${n}_p${i}`] = t; });
+      this.flow[`${n}_prev`] = D.prev;
+    }
     this.temporal = false;
     this.diffT = this.target(lv[4][0], lv[4][1], gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST);
     this.readBuf = new Uint8Array(lv[4][0] * lv[4][1] * 4);
@@ -497,7 +627,8 @@ class FrameGen {
     this.bindTex(0, L.tex, p.u.uPrev);
     this.bindTex(1, cur.lum[lvl].tex, p.u.uCur);
     // Без начального приближения всё равно привязываем текстуру (не ту, в которую рисуем)
-    this.bindTex(2, (init || (dst === this.fw.f16 ? this.fw.f8 : this.fw.f16)).tex, p.u.uInit);
+    // Без подсказки всё равно привязываем текстуру — любую, кроме той, в которую рисуем
+    this.bindTex(2, (init || (dst === this.fw.d[0] ? this.fw.d[1] : this.fw.d[0])).tex, p.u.uInit);
     gl.uniform1i(p.u.uHasInit, init ? 1 : 0);
     gl.uniform1i(p.u.uRadius, radius);
     gl.uniform1f(p.u.uStep, step);
@@ -507,18 +638,53 @@ class FrameGen {
     this.draw();
   }
 
-  flowDir(a, b, f) {
-    // На самом грубом уровне подсказкой служит движение из прошлой пары кадров:
-    // так продолжающийся поворот камеры отслеживается дальше, чем позволяет сам поиск.
-    this.search(a, b, 4, f.f32, this.temporal ? f.f4m : null, 4, 1, 0.04);
-    this.search(a, b, 3, f.f16, f.f32, 2, 1, 0.03);
-    this.search(a, b, 2, f.f8, f.f16, 1, 1, 0.02);
-    this.search(a, b, 1, f.f4, f.f8, 1, 1, 0.02);
-    this.search(a, b, 1, f.f4s, f.f4, 1, 0.5, 0.01);
+  median(src, dst) {
     const p = this.p.median;
-    this.pass(p, f.f4m);
-    this.bindTex(0, f.f4s.tex, p.u.uFlow);
+    this.pass(p, dst);
+    this.bindTex(0, src.tex, p.u.uFlow);
     this.draw();
+  }
+
+  flowDir(a, b, f) {
+    const gl = this.gl;
+    const pp = this.p.disPatch;
+    const pd = this.p.disDense;
+    // Подсказка для самого грубого уровня — движение из прошлой пары кадров
+    if (this.temporal) {
+      this.median(f.d[0], f.prev);
+    }
+    // Грубые уровни (1/32 и 1/16) — полный перебор блоков: он не теряет быстрое движение камеры.
+    // Тонкие уровни — DIS: точно и устойчиво к повторяющимся узорам.
+    this.search(a, b, 4, f.d[4], this.temporal ? f.prev : null, 4, 1, 0.04);
+    this.search(a, b, 3, f.d[3], f.d[4], 2, 1, 0.06);
+    for (let i = 2; i >= 0; i--) {
+      const L = a.lum[i];
+      const scale = this.W / L.w;
+      const init = f.d[i + 1];
+      // участки
+      this.pass(pp, f.p[i]);
+      this.bindTex(0, L.tex, pp.u.uI0);
+      this.bindTex(1, b.lum[i].tex, pp.u.uI1);
+      this.bindTex(2, (init || f.d[i === 0 ? 1 : 0]).tex, pp.u.uInit);
+      gl.uniform1i(pp.u.uHasInit, init ? 1 : 0);
+      gl.uniform2f(pp.u.uSize, L.w, L.h);
+      gl.uniform1f(pp.u.uScale, scale);
+      gl.uniform1i(pp.u.uStride, this.disStride);
+      gl.uniform1i(pp.u.uIters, i === 0 ? 12 : 16);
+      gl.uniform1f(pp.u.uMinEig, this.minEig);
+      this.draw();
+      // плотное поле
+      this.pass(pd, f.d[i]);
+      this.bindTex(0, L.tex, pd.u.uI0);
+      this.bindTex(1, b.lum[i].tex, pd.u.uI1);
+      this.bindTex(2, f.p[i].tex, pd.u.uPatch);
+      this.bindTex(3, (init || f.p[i]).tex, pd.u.uInit);
+      gl.uniform1i(pd.u.uHasInit, init ? 1 : 0);
+      gl.uniform2f(pd.u.uSize, L.w, L.h);
+      gl.uniform1f(pd.u.uScale, scale);
+      gl.uniform1i(pd.u.uStride, this.disStride);
+      this.draw();
+    }
   }
 
   computeFlow(prev, cur) {
@@ -534,11 +700,13 @@ class FrameGen {
     this.pass(p, null);
     this.bindTex(0, prev.rgb.tex, p.u.uPrev);
     this.bindTex(1, (cur || prev).rgb.tex, p.u.uCur);
-    this.bindTex(2, this.fw.f4m.tex, p.u.uF);
-    this.bindTex(3, this.bw.f4m.tex, p.u.uB);
+    this.bindTex(2, this.fw.d[0].tex, p.u.uF);
+    this.bindTex(3, this.bw.d[0].tex, p.u.uB);
     gl.uniform1f(p.u.uT, t);
     gl.uniform2f(p.u.uSize, this.W, this.H);
     gl.uniform1i(p.u.uMode, copy ? 1 : 0);
+    gl.uniform1f(p.u.uFallback, this.fallback);
+    gl.uniform1i(p.u.uHyps, this.hyps);
     this.draw();
     this.outCount++;
   }
