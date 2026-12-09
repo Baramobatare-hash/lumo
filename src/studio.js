@@ -134,7 +134,7 @@ function syncChat(s, r) {
   }, (user, msgId) => {
     r.msgs = r.msgs.filter((m) => (msgId ? m.id !== msgId : user ? m.user !== user : false));
   });
-  r.msgs.push({ id: 'hello', user: 'lumo', name: 'Lumo', color: '#ff2d95', text: `чат #${want} подключён — сообщения появятся здесь`, t: performance.now() });
+  r.msgs.push({ id: 'hello', user: 'lumo', name: 'Lumo', color: '#8a7dff', text: `чат #${want} подключён — сообщения появятся здесь`, t: performance.now() });
 }
 
 let syncTimer = 0;
@@ -262,7 +262,7 @@ class TwitchChat {
 
 /* ---------- Рисование сцены ---------- */
 
-const NAME_COLORS = ['#ff2d95', '#34f5ff', '#ffb36b', '#b38bff', '#5dff9d', '#ff6b6b', '#ffe66b', '#6bc6ff'];
+const NAME_COLORS = ['#8a7dff', '#5b9dff', '#45e3a0', '#f5c451', '#ff7a7a', '#c38bff', '#7fd3ff', '#9fe36b'];
 function nameColor(m) {
   if (m.color && /^#[0-9a-f]{6}$/i.test(m.color)) {
     const n = parseInt(m.color.slice(1), 16);
@@ -350,7 +350,7 @@ function drawChat(s, r, x, y, w, h, now) {
     octx.globalAlpha = alpha * enter;
     const ty = top + (1 - enter) * 20;
     roundRect(octx, x, ty, w, bh, Math.round(fs * 0.5));
-    octx.fillStyle = 'rgba(14, 4, 30, 0.66)';
+    octx.fillStyle = 'rgba(10, 12, 20, 0.66)';
     octx.fill();
     octx.fillStyle = nameColor(m);
     octx.fillRect(x, ty + 6, 4, bh - 12);
@@ -388,9 +388,9 @@ function drawWebcam(r, x, y, w, h) {
   octx.restore();
   roundRect(octx, x, y, w, h, 18);
   octx.lineWidth = 4;
-  octx.strokeStyle = '#ff2d95';
-  octx.shadowColor = '#ff2d95';
-  octx.shadowBlur = 18;
+  octx.strokeStyle = '#8a7dff';
+  octx.shadowColor = 'rgba(138, 125, 255, 0.6)';
+  octx.shadowBlur = 12;
   octx.stroke();
   octx.shadowBlur = 0;
 }
