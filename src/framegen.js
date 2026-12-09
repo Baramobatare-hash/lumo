@@ -15,7 +15,10 @@ const CUT_T = 28;          // выше — смена сцены, промежу
 const MAX_GAP = 6;         // максимум повторов подряд, который считаем каденсом (30 fps при захвате 120 → 4)
 const MODE_DEBOUNCE = 1500;
 const HIST = 48;           // сколько последних разниц кадров храним для автопорога
-const SLOW_CAPTURE_MS = 25; // захват реже ~40 fps (карта сама отдаёт 30) — дорисовываем по частоте монитора
+const SLOW_CAPTURE_MS = 25;
+const AUTO_T_MAX = 6;      // выше порог не поднимаем — иначе живые кадры начнут считаться повторами
+const NOISE_MAX = 1.2;     // шум сжатия карты больше этого не бывает
+const SLOW_GPU_MS = 22;    // столько мс на кадр видеокарта не должна тратить (при 60 fps бюджет ~16) // захват реже ~40 fps (карта сама отдаёт 30) — дорисовываем по частоте монитора
 
 const VS = `#version 300 es
 void main() {
@@ -130,25 +133,72 @@ void main() {
 }`;
 
 // Вывод на экран: промежуточный кадр (uMode 0) или просто кадр (uMode 1)
+// Вывод на экран: промежуточный кадр (uMode 0) или просто кадр (uMode 1).
+// Движение считается в обе стороны (uF: из прошлого кадра в следующий, uB: обратно), и для момента t
+// векторы берутся по формуле Super SloMo. Где прямое и обратное движение не сходятся (перекрытие,
+// ошибка поиска), берём сторону, которой можно верить больше; неподвижное (интерфейс игры) не трогаем.
 const FS_OUT = HEAD + `
 uniform sampler2D uPrev;
 uniform sampler2D uCur;
-uniform sampler2D uFlow;
+uniform sampler2D uF;
+uniform sampler2D uB;
 uniform float uT;
 uniform vec2 uSize;
 uniform int uMode;
+
+bool inside(vec2 u) { return all(greaterThanEqual(u, vec2(0.0))) && all(lessThanEqual(u, vec2(1.0))); }
+
+// Неподвижный пиксель интерфейса: на месте совпадает сам с собой, а движение его не объясняет
+// (однотонная заливка совпадает с обоими — её неподвижной не считаем)
+bool hudAt(vec2 u, vec2 mv, sampler2D a, sampler2D b, vec2 px) {
+  vec3 c = texture(a, u).rgb;
+  return length(c - texture(b, u).rgb) < 0.03 && length(c - texture(b, u + mv * px).rgb) > 0.10;
+}
+
 void main() {
   vec2 uv = gl_FragCoord.xy / uSize;
   uv.y = 1.0 - uv.y;
   if (uMode == 1) { o = vec4(texture(uPrev, uv).rgb, 1.0); return; }
-  vec2 f = texture(uFlow, uv).xy / uSize;
-  vec3 a = texture(uPrev, uv - uT * f).rgb;
-  vec3 b = texture(uCur, uv + (1.0 - uT) * f).rgb;
-  vec3 m = mix(a, b, uT);
-  // Там, где кадры не сходятся (перекрытие, ошибка потока), берём ближайший по времени — без «двоения»
-  float d = length(a - b);
-  vec3 near = uT < 0.5 ? a : b;
-  o = vec4(mix(m, near, smoothstep(0.10, 0.35, d)), 1.0);
+  float t = uT;
+  vec2 px = 1.0 / uSize;
+  vec3 p0 = texture(uPrev, uv).rgb;
+  vec3 p1 = texture(uCur, uv).rgb;
+  vec2 F = texture(uF, uv).xy;
+  vec2 B = texture(uB, uv).xy;
+  if (length(p0 - p1) < 0.03 && (length(F) < 1.5 || hudAt(uv, F, uPrev, uCur, px))) {
+    o = vec4(mix(p0, p1, t), 1.0);
+    return;
+  }
+  // Три гипотезы, откуда взять пиксель: формула Super SloMo (оба направления), только прямое,
+  // только обратное движение. Берём ту, где выборки из двух кадров лучше всего совпадают.
+  vec2 h0[3]; vec2 h1[3];
+  h0[0] = -(1.0 - t) * t * F + t * t * B;  h1[0] = (1.0 - t) * (1.0 - t) * F - t * (1.0 - t) * B;
+  h0[1] = -t * F;                          h1[1] = (1.0 - t) * F;
+  h0[2] = t * B;                           h1[2] = -(1.0 - t) * B;
+  float best = 1e9; vec3 ra = p0; vec3 rb = p1; bool va = true; bool vb = true;
+  for (int i = 0; i < 3; i++) {
+    vec2 ua = uv + h0[i] * px;
+    vec2 ub = uv + h1[i] * px;
+    bool okA = inside(ua) && !(length(h0[i]) > 1.5 && hudAt(ua, texture(uF, ua).xy, uPrev, uCur, px));
+    bool okB = inside(ub) && !(length(h1[i]) > 1.5 && hudAt(ub, texture(uB, ub).xy, uCur, uPrev, px));
+    vec3 a = texture(uPrev, ua).rgb;
+    vec3 b = texture(uCur, ub).rgb;
+    // Если одна из выборок негодна, гипотеза хуже, но не исключена
+    float e = length(a - b) + (okA ? 0.0 : 0.5) + (okB ? 0.0 : 0.5) + 0.002 * float(i);
+    if (e < best) { best = e; ra = a; rb = b; va = okA; vb = okB; }
+  }
+  vec3 outc;
+  if (va && vb) {
+    // Совпали — смешиваем по времени; не совпали (перекрытие) — берём ближайший по времени
+    outc = mix(mix(ra, rb, t), t < 0.5 ? ra : rb, smoothstep(0.12, 0.40, length(ra - rb)));
+  } else if (va) {
+    outc = ra;
+  } else if (vb) {
+    outc = rb;
+  } else {
+    outc = t < 0.5 ? p0 : p1;
+  }
+  o = vec4(outc, 1.0);
 }`;
 
 /**
@@ -252,7 +302,7 @@ class FrameGen {
     const cap = Math.round(this.stats.capFps);
     if (this.mode === 'interp') {
       const src = Math.round(this.stats.srcFps);
-      return `ген. кадров ${src}→${Math.round(this.stats.outFps)} · +${Math.round(this.cadence * this.frameMs)} мс`;
+      return `ген. кадров ${src}→${Math.round(this.stats.outFps)} · +${Math.round(this.cadence * this.frameMs)} мс · GPU ${this.stats.gpuMs.toFixed(1)} мс`;
     }
     if (this.mode === 'pass') {
       return `ген. кадров: повторов нет, игра в полной частоте захвата ${cap} fps (Δ ${this.diffInfo()})`;
@@ -362,7 +412,11 @@ class FrameGen {
     this.sets = [set(), set(), set()];
     const f = (i) => this.target(lv[i][0], lv[i][1], gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR);
     // уровни: 0→1/2, 1→1/4, 2→1/8, 3→1/16, 4→1/32
-    this.flow = { f32: f(4), f16: f(3), f8: f(2), f4: f(1), f4s: f(1), f4m: f(1) };
+    const dir = () => ({ f32: f(4), f16: f(3), f8: f(2), f4: f(1), f4s: f(1), f4m: f(1) });
+    this.fw = dir();
+    this.bw = dir();
+    this.flow = { ...Object.fromEntries(Object.entries(this.fw).map(([k, v]) => [`fw_${k}`, v])), ...Object.fromEntries(Object.entries(this.bw).map(([k, v]) => [`bw_${k}`, v])) };
+    this.temporal = false;
     this.diffT = this.target(lv[4][0], lv[4][1], gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST);
     this.readBuf = new Uint8Array(lv[4][0] * lv[4][1] * 4);
     this.prevI = 0; this.curI = 1; this.inI = 2;
@@ -443,7 +497,7 @@ class FrameGen {
     this.bindTex(0, L.tex, p.u.uPrev);
     this.bindTex(1, cur.lum[lvl].tex, p.u.uCur);
     // Без начального приближения всё равно привязываем текстуру (не ту, в которую рисуем)
-    this.bindTex(2, (init || this.flow.f16).tex, p.u.uInit);
+    this.bindTex(2, (init || (dst === this.fw.f16 ? this.fw.f8 : this.fw.f16)).tex, p.u.uInit);
     gl.uniform1i(p.u.uHasInit, init ? 1 : 0);
     gl.uniform1i(p.u.uRadius, radius);
     gl.uniform1f(p.u.uStep, step);
@@ -453,19 +507,26 @@ class FrameGen {
     this.draw();
   }
 
-  computeFlow(prev, cur) {
-    const f = this.flow;
-    this.search(prev, cur, 4, f.f32, null, 4, 1, 0.04);
-    this.search(prev, cur, 3, f.f16, f.f32, 2, 1, 0.03);
-    this.search(prev, cur, 2, f.f8, f.f16, 1, 1, 0.02);
-    this.search(prev, cur, 1, f.f4, f.f8, 1, 1, 0.02);
-    this.search(prev, cur, 1, f.f4s, f.f4, 1, 0.5, 0.01);
-    const gl = this.gl;
+  flowDir(a, b, f) {
+    // На самом грубом уровне подсказкой служит движение из прошлой пары кадров:
+    // так продолжающийся поворот камеры отслеживается дальше, чем позволяет сам поиск.
+    this.search(a, b, 4, f.f32, this.temporal ? f.f4m : null, 4, 1, 0.04);
+    this.search(a, b, 3, f.f16, f.f32, 2, 1, 0.03);
+    this.search(a, b, 2, f.f8, f.f16, 1, 1, 0.02);
+    this.search(a, b, 1, f.f4, f.f8, 1, 1, 0.02);
+    this.search(a, b, 1, f.f4s, f.f4, 1, 0.5, 0.01);
     const p = this.p.median;
     this.pass(p, f.f4m);
     this.bindTex(0, f.f4s.tex, p.u.uFlow);
     this.draw();
   }
+
+  computeFlow(prev, cur) {
+    this.flowDir(prev, cur, this.fw);
+    this.flowDir(cur, prev, this.bw);
+    this.temporal = true;
+  }
+
 
   output(prev, cur, t, copy) {
     const gl = this.gl;
@@ -473,7 +534,8 @@ class FrameGen {
     this.pass(p, null);
     this.bindTex(0, prev.rgb.tex, p.u.uPrev);
     this.bindTex(1, (cur || prev).rgb.tex, p.u.uCur);
-    this.bindTex(2, this.flow.f4m.tex, p.u.uFlow);
+    this.bindTex(2, this.fw.f4m.tex, p.u.uF);
+    this.bindTex(3, this.bw.f4m.tex, p.u.uB);
     gl.uniform1f(p.u.uT, t);
     gl.uniform2f(p.u.uSize, this.W, this.H);
     gl.uniform1i(p.u.uMode, copy ? 1 : 0);
@@ -530,9 +592,10 @@ class FrameGen {
     // Порог «повтор/новый кадр» подбираем по истории: у 30-кадровой игры разницы
     // делятся на две кучки — почти ноль (повтор, или шум сжатия карты) и заметно больше (новый кадр).
     this.autoT = splitThreshold(this.diffs);
-    const dupT = this.autoT !== null ? Math.max(DUP_MIN, this.autoT) : Math.max(DUP_MIN, this.noise * 3);
+    const dupT = Math.min(AUTO_T_MAX, this.autoT !== null ? Math.max(DUP_MIN, this.autoT) : Math.max(DUP_MIN, this.noise * 3));
     const isNew = fine > dupT;
-    if (!isNew) this.noise += (fine - this.noise) * 0.05;
+    // Шум учим только по явным повторам и с потолком — иначе порог «разгоняется» и картинка замирает
+    if (!isNew && fine < DUP_MIN * 2) this.noise = Math.min(NOISE_MAX, this.noise + (fine - this.noise) * 0.05);
     // Карта сама отдаёт ~30 fps — повторов не будет, дорисовываем между кадрами по частоте монитора
     this.timeMode = this.cadence <= 1 && this.frameMs > SLOW_CAPTURE_MS;
 
@@ -554,6 +617,7 @@ class FrameGen {
 
       if (this.cadence <= 1 && this.timeMode) {
         this.flowOk = coarse < CUT_T;
+        if (!this.flowOk) this.temporal = false;
         if (this.flowOk) this.computeFlow(S[this.prevI], S[this.curI]);
         this.output(S[this.prevI], null, 0, true);
         this.tNew = now;
@@ -562,6 +626,7 @@ class FrameGen {
         this.output(S[this.curI], null, 0, true);
       } else {
         this.flowOk = coarse < CUT_T;
+        if (!this.flowOk) this.temporal = false;
         if (this.flowOk) this.computeFlow(S[this.prevI], S[this.curI]);
         this.output(S[this.prevI], null, 0, true);
       }
@@ -578,8 +643,13 @@ class FrameGen {
         if (this.flowOk) this.output(S[this.prevI], S[this.curI], t, false);
         else this.output(t < 0.5 ? S[this.prevI] : S[this.curI], null, 0, true);
       } else {
-        // Игра задержала кадр — держим последний настоящий
-        this.output(S[this.curI], null, 0, true);
+        // Новый кадр запаздывает. Показываем то, что пришло с карты, а не застывший кадр:
+        // если это и правда повтор, картинка та же; если мы ошиблись — изображение не замрёт.
+        this.output(inc, null, 0, true);
+        if (k > Math.max(6, this.cadence * 3)) {
+          // Долго нет «новых» кадров — сбрасываем всё, что выучили, и начинаем заново без задержки
+          this.gaps = []; this.diffs = []; this.noise = 0; this.cadence = 1; this.temporal = false;
+        }
       }
     }
     this.tick(t0, now);
@@ -619,6 +689,14 @@ class FrameGen {
 
   tick(t0, now) {
     this.stats.gpuMs += (performance.now() - t0 - this.stats.gpuMs) * 0.1;
+    // Видеокарта не успевает — лучше выключить генерацию, чем подвесить картинку
+    if (this.stats.gpuMs > SLOW_GPU_MS && !this.noGuard) {
+      this.slowFrames = (this.slowFrames || 0) + 1;
+      if (this.slowFrames > 120) {
+        this.slowFrames = 0;
+        throw new Error(`видеокарта не успевает (${Math.round(this.stats.gpuMs)} мс на кадр) — попробуй режим захвата 720p или 1080p`);
+      }
+    } else this.slowFrames = 0;
     if (!this.statT0) this.statT0 = now;
     const dt = now - this.statT0;
     if (dt >= 1000) {

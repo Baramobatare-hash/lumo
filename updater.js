@@ -60,22 +60,60 @@ async function getText(url) {
 
 let lastInfo = null;
 
-async function check() {
+/**
+ * Последняя версия без API GitHub: ссылка /releases/latest перенаправляет на /releases/tag/vX.Y.Z.
+ * У API лимит 60 запросов в час на IP (а через VPN IP общий, лимит кончается быстро),
+ * у обычных страниц и файлов релиза такого лимита нет.
+ */
+async function checkViaRedirect() {
+  let r; let m;
+  for (const method of ['HEAD', 'GET']) {
+    r = await net.fetch(RELEASES_PAGE, { method, headers: { 'User-Agent': HEADERS['User-Agent'] } });
+    m = String(r.url || '').match(/\/releases\/tag\/v?([^/?#]+)/i);
+    if (m) break;
+  }
+  if (!m) throw new Error(r.ok ? 'на GitHub ещё нет ни одного релиза' : `GitHub ответил ${r.status}`);
+  const latest = decodeURIComponent(m[1]);
+  const base = `https://github.com/${REPO}/releases/download/v${latest}`;
+  const name = `Lumo-Setup-${latest}.exe`;
+  return {
+    latest,
+    notes: '',
+    page: `https://github.com/${REPO}/releases/tag/v${latest}`,
+    setup: { name, url: `${base}/${name}`, size: 0 },
+    sumsUrl: `${base}/SHA256SUMS.txt`,
+  };
+}
+
+async function checkViaApi() {
   const rel = await getJson(API_LATEST);
   const latest = String(rel.tag_name || '').replace(/^v/i, '');
   const assets = Array.isArray(rel.assets) ? rel.assets : [];
   const setup = assets.find((a) => SETUP_RE.test(a.name));
   const sums = assets.find((a) => a.name === 'SHA256SUMS.txt');
+  return {
+    latest,
+    notes: String(rel.body || '').slice(0, 4000),
+    page: rel.html_url || RELEASES_PAGE,
+    setup: setup ? { name: setup.name, url: setup.browser_download_url, size: setup.size } : null,
+    sumsUrl: sums ? sums.browser_download_url : null,
+  };
+}
+
+async function check() {
+  let rel;
+  try {
+    rel = await checkViaRedirect();
+  } catch (e) {
+    // Запасной путь — API (если GitHub поменяет переадресацию)
+    try { rel = await checkViaApi(); } catch (e2) { throw new Error(`${e.message}; ${e2.message}`); }
+  }
   const current = app.getVersion();
   lastInfo = {
     current,
-    latest,
-    available: compareVersions(latest, current) > 0,
-    notes: String(rel.body || '').slice(0, 4000),
-    page: rel.html_url || RELEASES_PAGE,
+    ...rel,
+    available: compareVersions(rel.latest, current) > 0,
     installed: isInstalled(),
-    setup: setup ? { name: setup.name, url: setup.browser_download_url, size: setup.size } : null,
-    sumsUrl: sums ? sums.browser_download_url : null,
   };
   lastInfo.canInstall = lastInfo.available && lastInfo.installed && !!lastInfo.setup && !!lastInfo.sumsUrl;
   return lastInfo;
