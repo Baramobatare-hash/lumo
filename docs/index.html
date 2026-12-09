@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<meta name="theme-color" content="#07090e">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lumo — карта захвата и эфир на Twitch в один клик</title>
 <meta name="description" content="Lumo — программа для Windows: картинка с карты видеозахвата до 4K, звук почти без задержки, эфир на Twitch с чатом, донатами и клипами по F9.">
@@ -11,107 +12,112 @@
 <link rel="icon" href="img/icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Anton&family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..900&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0a0215;--panel:rgba(26,8,48,.6);--b:rgba(255,255,255,.09);--t:#f2ecff;--m:#a99dc4;--pink:#ff2d95;--cyan:#34f5ff;--sun:#ffb36b}
-*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#07090e; --bg2:#0b0e15; --panel:#10141c; --panel2:#141924; --b:rgba(255,255,255,.08); --b2:rgba(255,255,255,.14);
+  --t:#eef2f8; --m:#93a0b4; --m2:#c3ccda;
+  --a:#8a7dff; --a2:#5b7cff; --ok:#45e3a0;
+  --grad:linear-gradient(135deg,#5b7cff,#a48cff);
+}
+*{margin:0;padding:0;box-sizing:border-box}
 html{scroll-behavior:smooth}
-body{background:var(--bg);color:var(--t);font-family:Montserrat,system-ui,sans-serif;line-height:1.6;overflow-x:hidden}
+body{background:var(--bg);color:var(--t);font-family:Inter,'Inter Display',system-ui,sans-serif;line-height:1.6;overflow-x:hidden;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
-.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+img{max-width:100%}
+.wrap{max-width:1160px;margin:0 auto;padding:0 24px}
+section{padding:110px 0}
 
-/* nav */
-nav{position:sticky;top:0;z-index:20;backdrop-filter:blur(16px);background:rgba(10,2,21,.7);border-bottom:1px solid var(--b)}
-nav .wrap{display:flex;align-items:center;justify-content:space-between;height:64px}
-.brand{display:flex;align-items:center;gap:10px;font-family:Anton;font-size:26px;letter-spacing:.06em}
-.brand img{width:34px;height:34px}
-nav .links{display:flex;gap:26px;font-weight:600;font-size:14px;color:var(--m)}
-nav .links a:hover{color:#fff}
+nav{position:sticky;top:0;z-index:20;backdrop-filter:blur(14px);background:rgba(7,9,14,.72);border-bottom:1px solid var(--b)}
+nav .wrap{display:flex;align-items:center;justify-content:space-between;height:66px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;letter-spacing:-.02em}
+.brand img{width:32px;height:32px}
+nav .links{display:flex;gap:26px;font-weight:500;font-size:14.5px;color:var(--m)}
+nav .links a:hover{color:var(--t)}
 
-/* hero */
-.hero{position:relative;overflow:hidden;padding:90px 0 0;text-align:center}
-.hero .sky{position:absolute;inset:0;background:linear-gradient(180deg,#0a0215 0%,#2a0b4e 40%,#7a1f6e 66%,#ff4f7b 84%,#ffb36b 92%,#0a0215 92.3%);opacity:.95}
-.hero .sun{position:absolute;left:50%;top:150px;width:560px;height:560px;transform:translateX(-50%);border-radius:50%;
-  background:linear-gradient(180deg,#ffe66b,#ffae4f 35%,#ff4f8b 70%,#d61f9e);
-  -webkit-mask:repeating-linear-gradient(180deg,#000 0 14px,transparent 14px 26px) bottom/100% 45% no-repeat,linear-gradient(#000,#000) top/100% 55.5% no-repeat;
-  mask:repeating-linear-gradient(180deg,#000 0 14px,transparent 14px 26px) bottom/100% 45% no-repeat,linear-gradient(#000,#000) top/100% 55.5% no-repeat;
-  filter:drop-shadow(0 0 90px #ff4f8b);opacity:.85}
-.hero .grid{position:absolute;left:-50%;right:-50%;bottom:0;height:200px;transform-origin:bottom;transform:perspective(300px) rotateX(68deg);
-  background-image:linear-gradient(#ff2d95aa 2px,transparent 2px),linear-gradient(90deg,#ff2d95aa 2px,transparent 2px);background-size:70px 70px;
-  -webkit-mask:linear-gradient(0deg,#000 30%,transparent);mask:linear-gradient(0deg,#000 30%,transparent);animation:road 1.6s linear infinite}
-@keyframes road{to{background-position:0 70px}}
-.hero .inner{position:relative;z-index:2}
-.logo{width:120px;height:120px;filter:drop-shadow(0 0 40px #ff2d95aa);animation:float 5s ease-in-out infinite}
-@keyframes float{50%{transform:translateY(-10px)}}
-h1{font-family:Anton;font-weight:400;font-size:clamp(84px,14vw,170px);line-height:.95;letter-spacing:.03em;margin-top:10px;
-  background:linear-gradient(180deg,#fff,#ffd1ec 50%,#ff2d95);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 26px #ff2d9599)}
-.tag{font-size:clamp(18px,2.4vw,26px);font-weight:800;margin-top:16px;text-shadow:0 0 20px #ff2d95}
-.sub{max-width:640px;margin:14px auto 0;color:#fff;font-weight:600;text-shadow:0 1px 14px #2a0b4e,0 0 4px #2a0b4e}
-.cta{display:flex;gap:14px;justify-content:center;margin-top:32px;flex-wrap:wrap}
-.btn{display:inline-flex;align-items:center;gap:10px;padding:15px 28px;border-radius:16px;font-weight:800;font-size:15px;transition:transform .15s, box-shadow .15s}
-.btn:hover{transform:translateY(-2px)}
-.btn.main{background:linear-gradient(135deg,var(--pink),#8b5cff);box-shadow:0 12px 40px #ff2d9566}
-.btn.ghost{background:rgba(10,2,21,.55);border:2px solid var(--cyan);color:#bffcff;box-shadow:0 0 20px #34f5ff44}
-.btn svg{width:20px;height:20px}
-.shot{position:relative;z-index:2;margin:60px auto 0;max-width:1080px;border-radius:18px 18px 0 0;overflow:hidden;
-  border:1px solid rgba(255,255,255,.14);border-bottom:0;box-shadow:0 -10px 80px #ff2d9555}
-.shot img{display:block;width:100%}
+.hero{position:relative;padding:96px 0 0;text-align:center;overflow:hidden}
+.hero::before{content:"";position:absolute;inset:0;background:
+  radial-gradient(800px 480px at 50% 8%,rgba(123,108,255,.22),transparent 70%),
+  radial-gradient(600px 400px at 85% 60%,rgba(91,124,255,.12),transparent 70%)}
+.hero::after{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.06) 1px,transparent 1.2px);background-size:28px 28px;
+  -webkit-mask:radial-gradient(70% 60% at 50% 20%,#000,transparent);mask:radial-gradient(70% 60% at 50% 20%,#000,transparent);pointer-events:none}
+.hero .inner{position:relative;z-index:1}
+.badge{display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 8px;border-radius:999px;border:1px solid var(--b2);background:rgba(255,255,255,.04);font-size:13.5px;color:var(--m2);font-weight:500}
+.badge b{background:var(--grad);color:#fff;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+.logo{width:96px;height:96px;display:block;margin:28px auto 0}
+h1{font-weight:900;font-size:clamp(64px,10vw,128px);line-height:1;letter-spacing:-.045em;margin-top:14px}
+.tag{font-size:clamp(20px,2.4vw,28px);font-weight:700;margin-top:18px;letter-spacing:-.01em}
+.tag span{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{max-width:640px;margin:14px auto 0;color:var(--m);font-size:17px}
+.cta{display:flex;gap:12px;justify-content:center;margin-top:34px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:14px 24px;border-radius:12px;font-weight:700;font-size:15px;transition:transform .15s, background .15s, border-color .15s}
+.btn svg{width:18px;height:18px}
+.btn:hover{transform:translateY(-1px)}
+.btn.main{background:var(--grad);color:#fff;box-shadow:0 10px 30px rgba(110,100,255,.35)}
+.btn.ghost{background:rgba(255,255,255,.04);border:1px solid var(--b2);color:var(--t)}
+.btn.ghost:hover{border-color:rgba(255,255,255,.3)}
+.meta{margin-top:16px;font-size:13px;color:var(--m)}
+.shot{position:relative;margin:64px auto 0;max-width:1080px;border-radius:18px 18px 0 0;overflow:hidden;border:1px solid var(--b2);border-bottom:0;
+  box-shadow:0 -20px 80px rgba(110,100,255,.18)}
+.shot img{display:block}
 
-/* sections */
-section{padding:100px 0}
-.kicker{color:var(--pink);font-weight:800;letter-spacing:.2em;font-size:13px;text-transform:uppercase;text-align:center}
-h2{font-family:Montserrat,sans-serif;font-weight:900;font-size:clamp(34px,4.4vw,54px);letter-spacing:-.01em;text-align:center;margin:8px 0 14px;line-height:1.05}
-.lead{color:var(--m);text-align:center;max-width:640px;margin:0 auto 50px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px}
-.card{padding:26px;border-radius:20px;background:var(--panel);border:1px solid var(--b);transition:border-color .2s, transform .2s}
-.card:hover{border-color:#ff2d9577;transform:translateY(-4px)}
-.ic{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-size:26px;margin-bottom:16px;
-  background:linear-gradient(160deg,#ffb36b,#ff2d95);box-shadow:0 0 22px #ff2d9566}
-.card h3{font-size:19px;font-weight:800;margin-bottom:6px}
-.card p{color:var(--m);font-size:15px}
+.kicker{color:var(--a);font-weight:700;letter-spacing:.14em;font-size:12.5px;text-transform:uppercase;text-align:center}
+h2{font-weight:800;font-size:clamp(32px,4.2vw,50px);letter-spacing:-.035em;text-align:center;margin:10px 0 14px;line-height:1.08}
+.lead{color:var(--m);text-align:center;max-width:640px;margin:0 auto 54px;font-size:17px}
 
-.split{display:grid;grid-template-columns:1.1fr 1fr;gap:50px;align-items:center}
-.split img{width:100%;border-radius:18px;border:1px solid var(--b);box-shadow:0 30px 80px #000a}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.card{padding:24px;border-radius:16px;background:var(--panel);border:1px solid var(--b);transition:border-color .2s, background .2s}
+.card:hover{border-color:var(--b2);background:var(--panel2)}
+.ic{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:22px;margin-bottom:16px;background:rgba(138,125,255,.12);border:1px solid rgba(138,125,255,.25)}
+.card h3{font-size:17px;font-weight:700;margin-bottom:6px;letter-spacing:-.01em}
+.card p{color:var(--m);font-size:14.5px}
+
+.split{display:grid;grid-template-columns:1fr 1.15fr;gap:60px;align-items:center}
 .split h2,.split .kicker{text-align:left}
-.list{list-style:none;margin-top:18px}
-.list li{padding:10px 0 10px 34px;position:relative;color:#e2d6f6}
-.list li::before{content:"";position:absolute;left:0;top:16px;width:18px;height:18px;border-radius:6px;background:linear-gradient(160deg,var(--cyan),#8b5cff);box-shadow:0 0 12px #34f5ff88}
+.split img{width:100%;border-radius:14px;border:1px solid var(--b2);box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.list{list-style:none;margin-top:22px}
+.list li{padding:9px 0 9px 32px;position:relative;color:var(--m2)}
+.list li::before{content:"";position:absolute;left:0;top:15px;width:18px;height:18px;border-radius:50%;background:rgba(69,227,160,.12);border:1px solid rgba(69,227,160,.45)}
+.list li::after{content:"";position:absolute;left:6px;top:19px;width:5px;height:8px;border:solid var(--ok);border-width:0 2px 2px 0;transform:rotate(45deg)}
 
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;counter-reset:s}
-.step{padding:24px;border-radius:20px;border:1px solid var(--b);background:linear-gradient(180deg,rgba(42,11,78,.5),rgba(10,2,21,.3))}
-.step::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:42px;height:42px;border-radius:50%;
-  font-family:Anton;font-size:22px;border:2px solid var(--pink);color:#ffd1ec;box-shadow:0 0 18px #ff2d9566;margin-bottom:14px}
-.step b{display:block;font-size:17px;margin-bottom:4px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;counter-reset:s}
+.step{padding:24px;border-radius:16px;border:1px solid var(--b);background:var(--panel);counter-increment:s}
+.step::before{content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:10px;margin-bottom:14px;
+  font-weight:800;font-size:15px;background:var(--grad);color:#fff}
+.step b{display:block;font-size:16.5px;margin-bottom:4px;letter-spacing:-.01em}
 .step span{color:var(--m);font-size:14.5px}
 
-.keys{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:30px}
-.key{display:flex;align-items:center;gap:10px;padding:10px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--b);color:#e2d6f6;font-size:14px}
-kbd{font-family:inherit;font-weight:800;font-size:13px;padding:4px 10px;border-radius:8px;background:#1b0636;border:1px solid #ff2d9588;border-bottom-width:3px;color:#fff}
+.keys{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:40px}
+.key{display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:12px;background:var(--panel);border:1px solid var(--b);color:var(--m2);font-size:14px}
+kbd{font-family:inherit;font-weight:700;font-size:12.5px;padding:3px 9px;border-radius:7px;background:#1a2030;border:1px solid var(--b2);border-bottom-width:3px;color:#fff}
 
-.faq{max-width:780px;margin:0 auto}
-details{border:1px solid var(--b);border-radius:16px;padding:18px 22px;margin-bottom:12px;background:var(--panel)}
-summary{cursor:pointer;font-weight:700;list-style:none;display:flex;justify-content:space-between}
-summary::after{content:"+";color:var(--pink);font-weight:900}
+.faq{max-width:780px;margin:40px auto 0}
+details{border:1px solid var(--b);border-radius:14px;padding:18px 22px;margin-bottom:10px;background:var(--panel)}
+details[open]{border-color:var(--b2)}
+summary{cursor:pointer;font-weight:600;list-style:none;display:flex;justify-content:space-between;gap:16px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--a);font-weight:700;font-size:20px;line-height:1}
 details[open] summary::after{content:"–"}
-details p{color:var(--m);margin-top:10px}
+details p{color:var(--m);margin-top:10px;font-size:15px}
 
-.final{text-align:center;position:relative;overflow:hidden}
-.final::before{content:"";position:absolute;left:50%;top:40%;width:700px;height:700px;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(#ff2d9533,transparent 60%)}
-.final .wrap{position:relative}
+.final{text-align:center;position:relative}
+.final .box{position:relative;border:1px solid var(--b2);border-radius:24px;padding:70px 24px;overflow:hidden;
+  background:radial-gradient(600px 300px at 50% 0%,rgba(123,108,255,.22),transparent 70%),var(--bg2)}
 footer{border-top:1px solid var(--b);padding:30px 0;color:var(--m);font-size:13px;text-align:center}
-footer a{color:#ffd1ec}
+footer a{color:var(--m2)}
+footer a:hover{color:var(--t)}
 
 @media (max-width:860px){
-  .split{grid-template-columns:1fr}
+  .split{grid-template-columns:1fr;gap:30px}
   nav .links{display:none}
-  .hero .sun{width:380px;height:380px}
+  section{padding:80px 0}
 }
 </style>
 </head>
 <body>
 
 <nav><div class="wrap">
-  <a class="brand" href="#"><img src="img/icon.png" alt="">LUMO</a>
+  <a class="brand" href="#"><img src="img/icon.png" alt="">Lumo</a>
   <div class="links">
     <a href="#features">Возможности</a>
     <a href="#framegen">60 fps</a>
@@ -123,11 +129,11 @@ footer a{color:#ffd1ec}
 </div></nav>
 
 <header class="hero">
-  <div class="sky"></div><div class="sun"></div><div class="grid"></div>
   <div class="inner wrap">
+    <a class="badge" href="#framegen"><b>1.3</b>Генерация кадров 30 → 60 fps</a>
     <img class="logo" src="img/icon.png" alt="Lumo">
-    <h1>LUMO</h1>
-    <div class="tag">Карта захвата → эфир на Twitch в один клик</div>
+    <h1>Lumo</h1>
+    <div class="tag">Карта захвата → эфир на Twitch <span>в один клик</span></div>
     <p class="sub">Картинка с консоли до 4K, звук почти без задержки, а ещё чат, донаты, веб-камера и клипы по F9 — без настройки OBS.</p>
     <div class="cta">
       <a class="btn main" href="https://github.com/Baramobatare-hash/lumo/releases">
@@ -139,6 +145,7 @@ footer a{color:#ffd1ec}
         Исходники на GitHub
       </a>
     </div>
+    <div class="meta">Windows 10/11 · бесплатно · открытый код</div>
     <div class="shot"><img src="img/screen-main.png" alt="Lumo в эфире: игра, алерт доната и чат Twitch"></div>
   </div>
 </header>
@@ -152,9 +159,9 @@ footer a{color:#ffd1ec}
     <div class="card"><div class="ic">🎞</div><h3>Генерация кадров</h3><p>Игры с 30 fps выглядят как 60: Lumo дорисовывает промежуточные кадры прямо в окне. Клавиша G, любая видеокарта, звук сам подстраивается под картинку.</p></div>
     <div class="card"><div class="ic">🔊</div><h3>Звук без задержки</h3><p>Свой аудиомодуль на WASAPI: около 20–30 мс от карты до колонок, и задержка не копится со временем.</p></div>
     <div class="card"><div class="ic">🔴</div><h3>Эфир в один клик</h3><p>Вставил ключ Twitch — нажал «В эфир». Кодирование на видеокарте NVIDIA, AMD или Intel.</p></div>
-    <div class="card"><div class="ic">💬</div><h3>Чат и донаты</h3><p>Неоновый чат Twitch и любые виджеты по ссылке — DonationAlerts, StreamElements, цели, опросы.</p></div>
+    <div class="card"><div class="ic">💬</div><h3>Чат и донаты</h3><p>Чат Twitch поверх картинки и любые виджеты по ссылке — DonationAlerts, StreamElements, цели, опросы.</p></div>
     <div class="card"><div class="ic">✂️</div><h3>Клипы по F9</h3><p>Случился эпичный момент — жми F9, и последние 30 секунд уже лежат в папке. Работает из любой программы.</p></div>
-    <div class="card"><div class="ic">🎙</div><h3>Микрофон и вебка</h3><p>Шумодав, отдельные громкости игры, голоса и алертов, веб-камера в неоновой рамке.</p></div>
+    <div class="card"><div class="ic">🎙</div><h3>Микрофон и вебка</h3><p>Шумодав, отдельные громкости игры, голоса и алертов, веб-камера в аккуратной рамке.</p></div>
     <div class="card"><div class="ic">🔄</div><h3>Обновления сами</h3><p>Lumo видит новую версию, скачивает её, проверяет контрольную сумму и перезапускается. Одна кнопка — и всё.</p></div>
   </div>
 </div></section>
@@ -236,17 +243,17 @@ footer a{color:#ffd1ec}
   </div>
 </div></section>
 
-<section class="final"><div class="wrap">
+<section class="final"><div class="wrap"><div class="box">
   <h2>Готов к эфиру?</h2>
   <p class="lead">Бесплатно и с открытым кодом.</p>
   <div class="cta">
     <a class="btn main" href="https://github.com/Baramobatare-hash/lumo/releases">Скачать Lumo</a>
     <a class="btn ghost" href="https://twitch.tv/baramobatare">Смотреть стримы</a>
   </div>
-</div></section>
+</div></div></section>
 
 <footer><div class="wrap">
-  © 2026 Lumo · <a href="https://github.com/Baramobatare-hash/lumo">GitHub</a> · <a href="https://twitch.tv/baramobatare">twitch.tv/baramobatare</a><br>
+  © 2026 Lumo — независимый проект · <a href="https://github.com/Baramobatare-hash/lumo">GitHub</a> · <a href="https://twitch.tv/baramobatare">twitch.tv/baramobatare</a><br>
   PlayStation и PS5 — товарные знаки Sony Interactive Entertainment. Проект с ними не связан.
 </div></footer>
 

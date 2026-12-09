@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="https://baramobatare-hash.github.io/lumo/"><img src="https://img.shields.io/badge/сайт-lumo-ff2d95?style=for-the-badge" alt="Сайт"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-34f5ff?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10/11">
-  <img src="https://img.shields.io/badge/Electron-37-8b5cff?style=for-the-badge&logo=electron&logoColor=white" alt="Electron">
-  <img src="https://img.shields.io/badge/лицензия-MIT-ffb36b?style=for-the-badge" alt="MIT">
+  <a href="https://baramobatare-hash.github.io/lumo/"><img src="https://img.shields.io/badge/сайт-lumo-8a7dff?style=for-the-badge" alt="Сайт"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-5b7cff?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10/11">
+  <img src="https://img.shields.io/badge/Electron-37-2b3245?style=for-the-badge&logo=electron&logoColor=white" alt="Electron">
+  <img src="https://img.shields.io/badge/лицензия-MIT-45e3a0?style=for-the-badge" alt="MIT">
 </p>
 
 <p align="center">
@@ -29,7 +29,7 @@
 | 🎞 **Генерация кадров** | Игры с 30 fps выглядят как 60: Lumo дорисовывает промежуточные кадры прямо в превью (клавиша `G`). Работает на любой видеокарте, звук сам подстраивается под картинку. |
 | 🔊 **Звук без задержки** | Собственный аудиомодуль на WASAPI: около 20–30 мс от карты до колонок. Задержка не растёт со временем, есть эксклюзивный режим. |
 | 🔴 **Эфир на Twitch** | Вставил ключ, нажал «В эфир». Кодирование на видеокарте (NVENC / AMF / Quick Sync), ключ хранится зашифрованным. |
-| 💬 **Сцена, как в OBS** | Виджеты по ссылке (DonationAlerts, StreamElements), встроенный неоновый чат Twitch, веб-камера. Всё двигается мышкой прямо поверх картинки. |
+| 💬 **Сцена, как в OBS** | Виджеты по ссылке (DonationAlerts, StreamElements), встроенный чат Twitch, веб-камера. Всё двигается мышкой прямо поверх картинки. |
 | 🎙 **Микрофон** | Шумодав, отдельная громкость игры, голоса и алертов, сдвиг звука для синхронизации. |
 | ✂️ **Клипы по F9** | Последние 15 секунд — 2 минуты сохраняются одной клавишей, даже из другой программы. |
 | ⏺ **Запись и скриншоты** | MP4 со сценой и микрофоном, PNG-скриншоты в один клик. |
@@ -124,5 +124,5 @@ build.cmd
 ---
 
 <p align="center">
-  <sub>Сделано для стримов на <a href="https://twitch.tv/baramobatare">twitch.tv/baramobatare</a> 🌴 · PlayStation и PS5 — товарные знаки Sony Interactive Entertainment, проект с ними не связан.</sub>
+  <sub>Сделано для стримов на <a href="https://twitch.tv/baramobatare">twitch.tv/baramobatare</a> · Lumo — независимый проект. PlayStation и PS5 — товарные знаки Sony Interactive Entertainment, проект с ними не связан.</sub>
 </p>
