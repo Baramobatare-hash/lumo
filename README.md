@@ -15,6 +15,10 @@
   с чатом, плашками донатов, веб-камерой, микрофоном и клипами по F9.
 </p>
 
+<p align="center">
+  <a href="https://github.com/Baramobatare-hash/lumo/releases/latest"><b>⬇ Скачать последнюю версию</b></a> — установщик <code>Lumo-Setup-…exe</code> (дальше обновляется сам) или <code>Lumo-Portable-…zip</code> без установки
+</p>
+
 ---
 
 <p align="center">

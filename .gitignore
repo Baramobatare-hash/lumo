@@ -9,3 +9,5 @@ build.log
 native/NovaAudio/
 installer/NovaCapture.iss
 _backup_before_framegen/
+# временный замер нейросети (модель и пакеты не заливаем)
+tools/rife-bench/
