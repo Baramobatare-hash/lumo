@@ -11,7 +11,8 @@
 (() => {
 
 const DUP_MIN = 0.6;       // порог «кадр повторился», в единицах яркости 0..255 (по 5% самых изменившихся участков 1/32)
-const HW_WAIT_MS = 8;       // сколько можно подождать ответ NVIDIA для промежуточного кадра, прежде чем считать самим
+const HW_WAIT_MS = 10;
+const STALL_MS = 150;       // дольше без нового кадра на экране — показываем живое видео       // сколько можно подождать ответ NVIDIA для промежуточного кадра, прежде чем считать самим
 const CUT_T = 28;          // выше — возможная смена сцены (средняя разница яркости на уровне 1/32)
 const CUT_HIST = 0.6;      // …и только если заметно поменялась гистограмма яркости: при резком повороте камеры она почти та же
 const CUT_HARD = 70;       // такая разница — смена сцены в любом случае
@@ -367,6 +368,7 @@ uniform int uHyps;
 uniform float uEdgeR;
 uniform float uSharpW;
 uniform float uBorder;
+uniform float uStill;
 uniform sampler2D uVis;
 uniform sampler2D uG0;
 uniform sampler2D uG1;
@@ -472,6 +474,15 @@ void main() {
   vec2 offs[5];
   offs[0] = vec2(0.0); offs[1] = vec2(2.0, 0.0); offs[2] = vec2(-2.0, 0.0); offs[3] = vec2(0.0, 2.0); offs[4] = vec2(0.0, -2.0);
   vec3 acc = vec3(0.0); float wsum = 0.0;
+  // Вариант «здесь ничего не двигается»: меню, карта, телефон и другой интерфейс поверх движущейся игры.
+  // Если кадры на месте совпадают лучше, чем со сдвигом, пиксель не двигаем — иначе интерфейс «едет» вместе с игрой.
+  {
+    float e = 0.0;
+    for (int k = 0; k < 5; k++) e += length(texture(uPrev, uv + offs[k] * px).rgb - texture(uCur, uv + offs[k] * px).rgb);
+    e /= 5.0;
+    float w = exp(-(e + uStill) * uSharpW) + 1e-6;
+    acc += mix(p0, p1, t) * w; wsum += w;
+  }
   for (int i = 0; i < 7; i++) {
     if (i >= uHyps) break;
     vec2 ua = uv + h0[i] * px;
@@ -547,6 +558,7 @@ class FrameGen {
     this.modeTimer = 0;
     this.stats = { gpuMs: 0, outFps: 0, srcFps: 0, capFps: 0 };
     this.fallback = 0.10;
+    this.still = -0.05;    // небольшое преимущество варианту «на месте»: интерфейс не «едет», меньше рывков на текстурах
     this.border = 32;      // ширина полосы у краёв кадра (px), где движение берём из глубины кадра
     this.hyps = 3;
     this.edgeR = 8;
@@ -560,6 +572,8 @@ class FrameGen {
     this.flowReady = false;
     this.pendingOut = null;
     this.waitTimer = 0;
+    this.stalled = false;
+    this.lastOut = 0;
   }
 
   /** Включить/выключить расчёт движения на видеокарте NVIDIA. api — window.api.flow из preload. */
@@ -627,18 +641,63 @@ class FrameGen {
     this.pass(pp, this.packT);
     this.bindTex(0, L.tex, pp.u.uSrc);
     this.draw();
-    gl.readPixels(0, 0, this.packT.w, this.packT.h, gl.RGBA, gl.UNSIGNED_BYTE, this.packBuf);
     const seq = hw.newSeq;
     // Модуль помнит прошлый кадр сам; если какой-то кадр ему не отправили — пусть начнёт заново
     const continuous = hw.seq === seq - 1 && hw.inflight < 3;
     const flags = (continuous ? 0 : 2) | (pairWanted ? 0 : 1);
     hw.id = (hw.id + 1) >>> 0 || 1;
-    hw.api.frame({ id: hw.id, w: L.w, h: L.h, perf: hw.perf, flags, data: this.packBuf });
+    // Кадр забираем с видеокарты без ожидания (буфер + метка готовности): под нагрузкой в тяжёлой сцене
+    // синхронное чтение останавливало бы всю программу, пока видеокарта не доделает очередь работы
+    this.readAsync(this.packT, { id: hw.id, w: L.w, h: L.h, perf: hw.perf, flags });
     hw.inflight++;
     hw.seq = seq;
     const waiting = continuous && pairWanted;
     hw.pairId = waiting ? hw.id : 0;
     return waiting;
+  }
+
+  readAsync(target, msg) {
+    const gl = this.gl;
+    const size = target.w * target.h * 4;
+    if (!this.pbos) this.pbos = [];
+    let pb = this.pbos.find((b) => !b.busy && b.size === size);
+    if (!pb) {
+      if (this.pbos.length >= 4) { this.pbos.forEach((b) => gl.deleteBuffer(b.buf)); this.pbos = []; this.readQ = []; }
+      pb = { buf: gl.createBuffer(), size, busy: false };
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb.buf);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, size, gl.STREAM_READ);
+      this.pbos.push(pb);
+    }
+    pb.busy = true;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb.buf);
+    gl.readPixels(0, 0, target.w, target.h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    if (!this.readQ) this.readQ = [];
+    this.readQ.push({ pb, sync, msg, t: performance.now() });
+    if (this.readQ.length === 1) this.pollReads();
+  }
+
+  /** Отправляем готовые кадры строго по порядку */
+  pollReads() {
+    const gl = this.gl;
+    const q = this.readQ;
+    while (q && q.length) {
+      const r = q[0];
+      if (!gl) { q.length = 0; return; }
+      const st = gl.clientWaitSync(r.sync, 0, 0);
+      // Слишком долго (видеокарта занята) — всё равно дочитываем, чтобы модуль не потерял нить
+      if (st === gl.TIMEOUT_EXPIRED && performance.now() - r.t < 30) { setTimeout(() => this.pollReads(), 1); return; }
+      q.shift();
+      gl.deleteSync(r.sync);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, r.pb.buf);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.packBuf);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      r.pb.busy = false;
+      if (this.hw.want && this.hw.api) this.hw.api.frame({ ...r.msg, data: this.packBuf });
+    }
   }
 
   applyHwFlow(m) {
@@ -669,7 +728,12 @@ class FrameGen {
   ensureFlow(canWait) {
     if (this.flowReady) return true;
     if (canWait && this.hw.pairId && this.hwActive()) return false;
-    if (this.hw.pairId) { this.hw.late++; this.hw.pairId = 0; }
+    if (this.hw.pairId) {
+      this.hw.late++; this.hw.pairId = 0;
+      // Ответ NVIDIA опоздал (обычно — видеокарта занята в тяжёлой сцене). Тяжёлый расчёт сейчас только
+      // добавил бы нагрузки и рывков — берём движение прошлой пары: при плавном движении камеры оно почти то же.
+      if (this.temporal) { this.flowReady = true; return true; }
+    }
     this.computeFlow(this.sets[this.prevI], this.sets[this.curI]);
     this.flowReady = true;
     return true;
@@ -694,6 +758,8 @@ class FrameGen {
     this.hitch = { late: 0, reset: 0, cut: 0, slow: 0 }; this.hitchShow = null; this.hitchT0 = 0;
     this.frameMs = 1000 / 60;
     if (this.hw) { this.hw.seq = -1; this.hw.pairId = 0; }
+    this.lastOut = 0;
+    if (this.stalled && this.canvas) { this.stalled = false; if (this.enabled) this.canvas.classList.add('on'); }
     this.flowReady = false;
     this.newCount = 0; this.outCount = 0; this.statT0 = 0;
   }
@@ -737,7 +803,7 @@ class FrameGen {
     if (this.mode === 'interp') {
       const src = Math.round(this.stats.srcFps);
       const h = this.hitchShow;
-      const hs = h ? ` · за 10 с: опозд ${h.late} · сброс ${h.reset} · сцена ${h.cut} · медл ${h.slow}` : '';
+      const hs = h ? ` · за 10 с: опозд ${h.late} · сброс ${h.reset} · сцена ${h.cut} · медл ${h.slow}${h.stall ? ` · застой ${h.stall}` : ''}` : '';
       const hw = this.hw;
       let nv = '';
       if (hw.want && hw.state === 'failed') nv = ' · NVIDIA: выкл (' + hw.err + ')';
@@ -1120,11 +1186,14 @@ class FrameGen {
     gl.uniform1i(p.u.uMode, copy ? 1 : 0);
     gl.uniform1f(p.u.uFallback, this.fallback);
     gl.uniform1f(p.u.uBorder, this.border);
+    gl.uniform1f(p.u.uStill, this.still);
     gl.uniform1i(p.u.uHyps, this.hyps);
     gl.uniform1f(p.u.uEdgeR, this.edgeR);
     gl.uniform1f(p.u.uSharpW, this.sharpW);
     this.draw();
     this.outCount++;
+    this.lastOut = performance.now();
+    if (this.stalled) { this.stalled = false; this.canvas.classList.add('on'); }
   }
 
   /* ---------- Каждый кадр с карты ---------- */
@@ -1177,7 +1246,10 @@ class FrameGen {
     // делятся на две кучки — почти ноль (повтор, или шум сжатия карты) и заметно больше (новый кадр).
     this.autoT = splitThreshold(this.diffs);
     const dupT = Math.min(AUTO_T_MAX, this.autoT !== null ? Math.max(DUP_MIN, this.autoT) : Math.max(DUP_MIN, this.noise * 3));
-    const isNew = fine > dupT;
+    // Карта сама отдаёт ~30 fps: настоящих повторов нет, каждый кадр новый — даже если в кадре почти ничего не меняется
+    // (иначе в спокойной сцене картинка застывает, пока не начнёшь двигаться)
+    const slowCap = this.cadence <= 1 && this.frameMs > SLOW_CAPTURE_MS;
+    const isNew = fine > dupT || slowCap;
     // Шум учим только по явным повторам и с потолком — иначе порог «разгоняется» и картинка замирает
     if (!isNew && fine < DUP_MIN * 2) this.noise = Math.min(NOISE_MAX, this.noise + (fine - this.noise) * 0.05);
     // Карта сама отдаёт ~30 fps — повторов не будет, дорисовываем между кадрами по частоте монитора
@@ -1255,6 +1327,12 @@ class FrameGen {
     this.raf = 0;
     if (!this.enabled) return;
     this.raf = requestAnimationFrame(this.rafTick);
+    // Страховка: дорисованная картинка давно не обновлялась — показываем живое видео с карты, а не застывший кадр
+    if (this.hasCur && !this.stalled && this.lastOut && performance.now() - this.lastOut > STALL_MS) {
+      this.stalled = true;
+      this.hitch.stall = (this.hitch.stall || 0) + 1;
+      this.canvas.classList.remove('on');
+    }
     if (!this.timeMode || !this.hasPrev || !this.flowOk || !this.sets || !this.gl) return;
     const t = (now - this.tNew) / this.frameMs;
     if (t > 0.12 && t < 0.98 && t - this.lastT > 0.1) {
