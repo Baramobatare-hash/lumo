@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- LumoFlow — расчёт движения между кадрами на аппаратном блоке NVIDIA (Optical Flow SDK).
+       Запускается приложением Lumo для генерации кадров, общается через stdin/stdout (двоичные сообщения).
+       Библиотеки nvcuda.dll и nvofapi64.dll ставятся вместе с драйвером NVIDIA. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>LumoFlow</AssemblyName>
+    <RootNamespace>LumoFlow</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <Product>Lumo</Product>
+    <Description>Lumo hardware optical flow</Description>
+  </PropertyGroup>
+</Project>

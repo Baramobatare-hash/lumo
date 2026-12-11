@@ -258,7 +258,88 @@ ipcMain.handle('audio:start', (_e, o = {}) => audioCmd('start', {
 ipcMain.handle('audio:stop', () => (audio.proc ? audioCmd('stop') : { ok: true }));
 ipcMain.handle('audio:volume', (_e, gain) => (audio.proc ? audioCmd('volume', { gain: Number(gain) || 0 }) : { ok: true }));
 
+/* ---------- Ускорение генерации кадров: LumoFlow.exe (аппаратный расчёт движения NVIDIA) ---------- */
+const flow = { proc: null };
+
+function flowPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'LumoFlow.exe')
+    : path.join(__dirname, 'native', 'bin', 'LumoFlow.exe');
+}
+
+function sendFlow(m) {
+  if (win && !win.isDestroyed()) win.webContents.send('flow:msg', m);
+}
+
+function flowStart() {
+  if (flow.proc) return { ok: true };
+  const exe = flowPath();
+  if (process.platform !== 'win32' || !fs.existsSync(exe)) return { ok: false, error: 'модуль LumoFlow.exe не найден' };
+  const p = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  flow.proc = p;
+  // Куски копим списком и склеиваем только когда пришло сообщение целиком (ответ ~4 МБ)
+  let parts = []; let have = 0; let need = 24; let head = null;
+  p.stdout.on('data', (chunk) => {
+    parts.push(chunk); have += chunk.length;
+    while (have >= need) {
+      const all = parts.length === 1 ? parts[0] : Buffer.concat(parts, have);
+      parts = [all];
+      if (!head) {
+        if (all.toString('ascii', 0, 4) !== 'LFR1') { parts = []; have = 0; break; }
+        head = { id: all.readUInt32LE(4), kind: all.readUInt32LE(8), len: all.readUInt32LE(12),
+          ow: all.readUInt16LE(16), oh: all.readUInt16LE(18), ms: all.readFloatLE(20) };
+        need = 24 + head.len;
+        continue;
+      }
+      const data = all.subarray(24, need);
+      if (head.kind === 0) sendFlow({ id: head.id, kind: 0, ow: head.ow, oh: head.oh, ms: head.ms, data: new Uint8Array(data) });
+      else sendFlow({ id: head.id, kind: head.kind, text: data.toString('utf8') });
+      const rest = all.subarray(need);
+      parts = rest.length ? [rest] : []; have = rest.length; head = null; need = 24;
+    }
+  });
+  p.stderr.on('data', (d) => console.error('[LumoFlow]', String(d)));
+  const gone = (why) => {
+    if (flow.proc !== p) return;
+    flow.proc = null;
+    sendFlow({ id: 0, kind: 2, text: why, exit: true });
+  };
+  p.on('exit', (code) => gone(`модуль LumoFlow завершился (код ${code})`));
+  p.on('error', (err) => gone(err.message));
+  p.stdin.on('error', () => {});
+  return { ok: true };
+}
+
+function flowStop() {
+  const p = flow.proc;
+  flow.proc = null;
+  if (p) {
+    try { p.stdin.end(); } catch { /* ignore */ }
+    try { p.kill(); } catch { /* ignore */ }
+  }
+}
+
+ipcMain.handle('flow:start', () => flowStart());
+ipcMain.handle('flow:stop', () => { flowStop(); return { ok: true }; });
+// Кадр на расчёт: без ответа через invoke — результат придёт сообщением flow:msg
+ipcMain.on('flow:frame', (_e, m) => {
+  const p = flow.proc;
+  if (!p || !m || !m.data) return;
+  const h = Buffer.alloc(16);
+  h.write('LFQ1', 0, 'ascii');
+  h.writeUInt32LE(m.id >>> 0, 4);
+  h.writeUInt16LE(m.w, 8);
+  h.writeUInt16LE(m.h, 10);
+  h.writeUInt8(m.perf || 10, 12);
+  h.writeUInt8(m.flags || 0, 13);
+  try {
+    p.stdin.write(h);
+    p.stdin.write(Buffer.from(m.data.buffer, m.data.byteOffset, m.data.byteLength));
+  } catch { /* модуль закрылся — сообщение придёт из 'exit' */ }
+});
+
 app.on('will-quit', () => {
+  flowStop();
   if (audio.proc) {
     try { audio.proc.stdin.end(); } catch { /* ignore */ }
     try { audio.proc.kill(); } catch { /* ignore */ }

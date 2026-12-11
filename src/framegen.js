@@ -11,7 +11,10 @@
 (() => {
 
 const DUP_MIN = 0.6;       // порог «кадр повторился», в единицах яркости 0..255 (по 5% самых изменившихся участков 1/32)
-const CUT_T = 28;          // выше — смена сцены, промежуточный кадр не строим
+const HW_WAIT_MS = 8;       // сколько можно подождать ответ NVIDIA для промежуточного кадра, прежде чем считать самим
+const CUT_T = 28;          // выше — возможная смена сцены (средняя разница яркости на уровне 1/32)
+const CUT_HIST = 0.6;      // …и только если заметно поменялась гистограмма яркости: при резком повороте камеры она почти та же
+const CUT_HARD = 70;       // такая разница — смена сцены в любом случае
 const MAX_GAP = 6;         // максимум повторов подряд, который считаем каденсом (30 fps при захвате 120 → 4)
 const MODE_DEBOUNCE = 1500;
 const HIST = 48;           // сколько последних разниц кадров храним для автопорога
@@ -50,7 +53,7 @@ uniform sampler2D uB;
 void main() {
   ivec2 q = ivec2(gl_FragCoord.xy);
   float d = abs(texelFetch(uA, q, 0).r - texelFetch(uB, q, 0).r);
-  o = vec4(min(d * 16.0, 1.0), min(d * 2.0, 1.0), 0.0, 1.0);
+  o = vec4(min(d * 16.0, 1.0), min(d * 2.0, 1.0), texelFetch(uA, q, 0).r, texelFetch(uB, q, 0).r);
 }`;
 
 // Поиск движения блоками 5×5 на одном уровне пирамиды.
@@ -295,6 +298,24 @@ void main() {
   o = vec4(exp(-cF * cF / 8.0), exp(-cB * cB / 8.0), 0.0, 1.0);
 }`;
 
+// Упаковка яркости (половинное разрешение) по 4 пикселя в один RGBA — для отправки в модуль NVIDIA
+const FS_PACK = HEAD + `
+uniform sampler2D uSrc;
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  int x = q.x * 4;
+  o = vec4(texelFetch(uSrc, ivec2(x, q.y), 0).r, texelFetch(uSrc, ivec2(x + 1, q.y), 0).r,
+           texelFetch(uSrc, ivec2(x + 2, q.y), 0).r, texelFetch(uSrc, ivec2(x + 3, q.y), 0).r);
+}`;
+
+// Растягивание грубого поля движения (от NVIDIA) до размера рабочего поля, билинейно
+const FS_UPS = HEAD + `
+uniform sampler2D uSrc;
+uniform vec2 uSize;
+void main() {
+  o = vec4(texture(uSrc, gl_FragCoord.xy / uSize).xy, 0.0, 1.0);
+}`;
+
 const FS_BLUR = HEAD + `
 uniform sampler2D uSrc;
 void main() {
@@ -533,6 +554,125 @@ class FrameGen {
     this.minEig = 0.002; // ниже — чаще показываем настоящий кадр вместо сомнительного дорисованного
     this.raf = 0;
     this.rafTick = this.rafTick.bind(this);
+    // Аппаратный расчёт движения NVIDIA (модуль LumoFlow). Если не отвечает вовремя — считаем сами.
+    this.hw = { want: false, state: 'off', api: null, gpu: '', err: '', perf: 5 /* лучшее качество: ~8 мс на RTX 3050 */, id: 0, pairId: 0, inflight: 0,
+      seq: -1, newSeq: 0, ms: 0, used: 0, late: 0, usedShow: null, listening: false };
+    this.flowReady = false;
+    this.pendingOut = null;
+    this.waitTimer = 0;
+  }
+
+  /** Включить/выключить расчёт движения на видеокарте NVIDIA. api — window.api.flow из preload. */
+  setHw(on, api) {
+    const hw = this.hw;
+    hw.want = !!on && !!api;
+    if (api) hw.api = api;
+    if (hw.api && !hw.listening) { hw.listening = true; hw.api.onMsg((m) => this.onHwMsg(m)); }
+    if (hw.want && (hw.state === 'off' || hw.state === 'failed')) {
+      hw.state = 'starting'; hw.err = ''; hw.seq = -1; hw.inflight = 0;
+      hw.api.start().then((r) => {
+        if (!r || !r.ok) { hw.state = 'failed'; hw.err = (r && r.error) || 'не запустился'; }
+      }).catch((e) => { hw.state = 'failed'; hw.err = String(e && e.message || e); });
+    } else if (!hw.want && hw.state !== 'off') {
+      hw.state = 'off';
+      if (hw.api) hw.api.stop();
+    }
+  }
+
+  hwActive() {
+    return this.hw.want && (this.hw.state === 'on' || this.hw.state === 'starting') && this.hwFit;
+  }
+
+  onHwMsg(m) {
+    const hw = this.hw;
+    if (!m) return;
+    if (m.kind === 1) { hw.gpu = m.text; if (hw.want) hw.state = 'on'; return; }
+    if (m.kind === 2) {
+      // Ошибка модуля: дальше считаем движение сами, как раньше
+      hw.err = m.text || 'ошибка';
+      hw.state = 'failed'; hw.inflight = 0; hw.seq = -1;
+      console.warn('[framegen] NVIDIA:', hw.err);
+      return;
+    }
+    hw.inflight = Math.max(0, hw.inflight - 1);
+    if (m.kind !== 0) return;
+    hw.ms += (m.ms - hw.ms) * 0.2;
+    // Ответ для текущей пары, которую ещё не посчитали сами — берём
+    if (m.id !== hw.pairId || this.flowReady || !this.enabled || !this.gl || !this.sets) return;
+    try {
+      this.applyHwFlow(m);
+      hw.used++;
+      if (this.pendingOut && this.pendingOut.pairId === m.id) this.flushPending(false);
+    } catch (e) { console.error('[framegen]', e); }
+  }
+
+  /** Показать отложенный промежуточный кадр (ответ NVIDIA пришёл или ждать больше нельзя) */
+  flushPending(timeout) {
+    const po = this.pendingOut;
+    this.pendingOut = null;
+    clearTimeout(this.waitTimer);
+    if (!po || !this.enabled || !this.gl || !this.sets) return;
+    try {
+      if (timeout) this.ensureFlow(false);
+      if (this.flowReady) this.output(this.sets[this.prevI], this.sets[this.curI], po.t, false);
+    } catch (e) { console.error('[framegen]', e); }
+  }
+
+  /** Отправить новый кадр в модуль NVIDIA. Возвращает true, если для пары (прошлый→новый) ждём ответ. */
+  sendHw(set, pairWanted) {
+    const hw = this.hw;
+    const gl = this.gl;
+    const L = set.lum[0];
+    const pp = this.p.pack;
+    this.pass(pp, this.packT);
+    this.bindTex(0, L.tex, pp.u.uSrc);
+    this.draw();
+    gl.readPixels(0, 0, this.packT.w, this.packT.h, gl.RGBA, gl.UNSIGNED_BYTE, this.packBuf);
+    const seq = hw.newSeq;
+    // Модуль помнит прошлый кадр сам; если какой-то кадр ему не отправили — пусть начнёт заново
+    const continuous = hw.seq === seq - 1 && hw.inflight < 3;
+    const flags = (continuous ? 0 : 2) | (pairWanted ? 0 : 1);
+    hw.id = (hw.id + 1) >>> 0 || 1;
+    hw.api.frame({ id: hw.id, w: L.w, h: L.h, perf: hw.perf, flags, data: this.packBuf });
+    hw.inflight++;
+    hw.seq = seq;
+    const waiting = continuous && pairWanted;
+    hw.pairId = waiting ? hw.id : 0;
+    return waiting;
+  }
+
+  applyHwFlow(m) {
+    const gl = this.gl;
+    const L = this.sets[this.prevI].lum[0];
+    if (m.ow !== this.hwT.w || m.oh !== this.hwT.h) return;
+    const n = m.ow * m.oh;
+    const raw = m.data.byteOffset % 2 ? m.data.slice() : m.data;
+    if (raw.byteLength < n * 8) return;
+    const i16 = new Int16Array(raw.buffer, raw.byteOffset, n * 4);
+    const F = this.hwF;
+    // S10.5 в пикселях 1/2 кадра → пиксели полного кадра (×2 / 32)
+    for (const [D, off] of [[this.fw, 0], [this.bw, n * 2]]) {
+      for (let k = 0; k < n; k++) { F[k * 4] = i16[off + k * 2] / 16; F[k * 4 + 1] = i16[off + k * 2 + 1] / 16; }
+      gl.bindTexture(gl.TEXTURE_2D, this.hwT.tex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, m.ow, m.oh, gl.RGBA, gl.FLOAT, F);
+      const pu = this.p.ups;
+      this.pass(pu, D.st);
+      this.bindTex(0, this.hwT.tex, pu.u.uSrc);
+      gl.uniform2f(pu.u.uSize, L.w, L.h);
+      this.draw();
+    }
+    this.finishFlow(this.sets[this.prevI], this.sets[this.curI]);
+    this.flowReady = true;
+  }
+
+  /** Движение для текущей пары готово? Если ответ NVIDIA не успел — считаем сами прямо сейчас. */
+  ensureFlow(canWait) {
+    if (this.flowReady) return true;
+    if (canWait && this.hw.pairId && this.hwActive()) return false;
+    if (this.hw.pairId) { this.hw.late++; this.hw.pairId = 0; }
+    this.computeFlow(this.sets[this.prevI], this.sets[this.curI]);
+    this.flowReady = true;
+    return true;
   }
 
   reset() {
@@ -553,6 +693,8 @@ class FrameGen {
     this.lastNow = 0;
     this.hitch = { late: 0, reset: 0, cut: 0, slow: 0 }; this.hitchShow = null; this.hitchT0 = 0;
     this.frameMs = 1000 / 60;
+    if (this.hw) { this.hw.seq = -1; this.hw.pairId = 0; }
+    this.flowReady = false;
     this.newCount = 0; this.outCount = 0; this.statT0 = 0;
   }
 
@@ -596,7 +738,14 @@ class FrameGen {
       const src = Math.round(this.stats.srcFps);
       const h = this.hitchShow;
       const hs = h ? ` · за 10 с: опозд ${h.late} · сброс ${h.reset} · сцена ${h.cut} · медл ${h.slow}` : '';
-      return `ген. кадров ${src}→${Math.round(this.stats.outFps)} · +${Math.round(this.cadence * this.frameMs)} мс · GPU ${this.stats.gpuMs.toFixed(1)} мс${hs}`;
+      const hw = this.hw;
+      let nv = '';
+      if (hw.want && hw.state === 'failed') nv = ' · NVIDIA: выкл (' + hw.err + ')';
+      else if (hw.want && hw.state === 'on' && hw.usedShow) {
+        const u = hw.usedShow; const all = u.used + u.late;
+        nv = ` · NVIDIA ${hw.ms.toFixed(1)} мс, вовремя ${all ? Math.round(u.used * 100 / all) : 100}%`;
+      } else if (hw.want && hw.state !== 'off') nv = ' · NVIDIA: запуск';
+      return `ген. кадров ${src}→${Math.round(this.stats.outFps)} · +${Math.round(this.cadence * this.frameMs)} мс · GPU ${this.stats.gpuMs.toFixed(1)} мс${nv}${hs}`;
     }
     if (this.mode === 'pass') {
       return `ген. кадров: повторов нет, игра в полной частоте захвата ${cap} fps (Δ ${this.diffInfo()})`;
@@ -631,6 +780,8 @@ class FrameGen {
         temporal: this.program(FS_TEMPORAL),
         vis: this.program(FS_VIS),
         blur: this.program(FS_BLUR),
+        pack: this.program(FS_PACK),
+        ups: this.program(FS_UPS),
         out: this.program(FS_OUT),
       };
       this.readBuf = null;
@@ -732,6 +883,20 @@ class FrameGen {
       this.flow[`${n}_st`] = D.st;
     }
     this.flow.vis = this.vis;
+    // Для модуля NVIDIA: упакованная яркость 1/2 кадра (ширина должна делиться на 4)
+    const [hw2, hh2] = lv[0];
+    this.hwFit = hw2 % 4 === 0 && hw2 <= 4096 && hh2 <= 4096;
+    if (this.hwFit) {
+      this.packT = this.target(hw2 / 4, hh2, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST);
+      this.flow.pack = this.packT;
+      this.packBuf = new Uint8Array(hw2 * hh2);
+      // ответ NVIDIA приходит с сеткой 2 — грубое поле
+      const gw = Math.ceil(hw2 / 2), gh = Math.ceil(hh2 / 2);
+      this.hwF = new Float32Array(gw * gh * 4);
+      this.hwT = this.target(gw, gh, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR);
+      this.flow.hwT = this.hwT;
+    }
+    this.hw.seq = -1; this.hw.newSeq = 0;
     this.flow.visB = this.visB;
     this.temporal = false;
     this.diffT = this.target(lv[4][0], lv[4][1], gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST);
@@ -794,7 +959,13 @@ class FrameGen {
     const hist = this.hist;
     hist.fill(0);
     let coarse = 0;
-    for (let i = 0; i < px.length; i += 4) { hist[px[i]]++; coarse += px[i + 1]; }
+    if (!this.lh || this.lh.length !== 32) this.lh = new Float64Array(32);
+    const lh = this.lh; lh.fill(0);
+    for (let i = 0; i < px.length; i += 4) { hist[px[i]]++; coarse += px[i + 1]; lh[px[i + 2] >> 4]++; lh[16 + (px[i + 3] >> 4)]++; }
+    // Насколько поменялась гистограмма яркости (0 — та же, 2 — совсем другая)
+    let hd = 0;
+    for (let k = 0; k < 16; k++) hd += Math.abs(lh[k] - lh[16 + k]);
+    this.histDist = hd / n;
     let need = Math.max(3, Math.ceil(n * 0.05));
     const take = need;
     let sum = 0;
@@ -909,6 +1080,11 @@ class FrameGen {
   computeFlow(prev, cur) {
     this.flowDir(prev, cur, this.fw, -1);
     this.flowDir(cur, prev, this.bw, 1);
+    this.finishFlow(prev, cur);
+  }
+
+  /** Карта видимости по готовому движению в обе стороны */
+  finishFlow(prev, cur) {
     // карта видимости и её сглаживание
     const gl = this.gl;
     const pv = this.p.vis;
@@ -1022,20 +1198,24 @@ class FrameGen {
       this.inI = oldPrev;
       this.hasPrev = true;
       this.newCount++;
+      this.hw.newSeq++;
+      this.flowReady = false;
+      this.pendingOut = null; clearTimeout(this.waitTimer);
+      this.hw.pairId = 0;
 
       if (this.cadence <= 1 && this.timeMode) {
-        this.flowOk = coarse < CUT_T;
+        this.flowOk = !this.isCut(coarse);
         if (!this.flowOk) { this.temporal = false; this.hitch.cut++; }
-        if (this.flowOk) this.computeFlow(S[this.prevI], S[this.curI]);
+        this.startFlow(S[this.curI]);
         this.output(S[this.prevI], null, 0, true);
         this.tNew = now;
         this.lastT = 0;
       } else if (this.cadence <= 1) {
         this.output(S[this.curI], null, 0, true);
       } else {
-        this.flowOk = coarse < CUT_T;
+        this.flowOk = !this.isCut(coarse);
         if (!this.flowOk) { this.temporal = false; this.hitch.cut++; }
-        if (this.flowOk) this.computeFlow(S[this.prevI], S[this.curI]);
+        this.startFlow(S[this.curI]);
         this.output(S[this.prevI], null, 0, true);
       }
     } else {
@@ -1048,7 +1228,12 @@ class FrameGen {
         this.output(inc, null, 0, true);
       } else if (k < this.cadence) {
         const t = k / this.cadence;
-        if (this.flowOk) this.output(S[this.prevI], S[this.curI], t, false);
+        if (this.flowOk && !this.flowReady && this.hw.pairId && this.hwActive()) {
+          // Ответ NVIDIA вот-вот придёт: покажем промежуточный кадр, как только он будет (или через HW_WAIT_MS)
+          this.pendingOut = { t, pairId: this.hw.pairId };
+          clearTimeout(this.waitTimer);
+          this.waitTimer = setTimeout(() => this.flushPending(true), HW_WAIT_MS);
+        } else if (this.flowOk && this.ensureFlow(false)) this.output(S[this.prevI], S[this.curI], t, false);
         else this.output(t < 0.5 ? S[this.prevI] : S[this.curI], null, 0, true);
       } else {
         // Новый кадр запаздывает. Показываем то, что пришло с карты, а не застывший кадр:
@@ -1074,10 +1259,26 @@ class FrameGen {
     const t = (now - this.tNew) / this.frameMs;
     if (t > 0.12 && t < 0.98 && t - this.lastT > 0.1) {
       try {
+        // Ответ NVIDIA ещё не пришёл — до середины интервала можно подождать, дальше считаем сами
+        if (!this.ensureFlow(t < 0.5)) return;
         this.output(this.sets[this.prevI], this.sets[this.curI], t, false);
         this.lastT = t;
       } catch (e) { console.error('[framegen]', e); }
     }
+  }
+
+  /** Новый кадр пришёл: движение для пары (прошлый→новый) — в модуль NVIDIA или посчитаем сами при выводе */
+  startFlow(cur) {
+    if (this.hwActive() && this.hw.state === 'on') {
+      try { this.sendHw(cur, this.flowOk); } catch (e) { console.error('[framegen]', e); this.hw.pairId = 0; }
+    }
+    // Без модуля NVIDIA считаем сразу, как раньше (меньше работы в момент вывода промежуточного кадра)
+    if (this.flowOk && !this.hw.pairId) this.ensureFlow(false);
+  }
+
+  /** Смена сцены: картинка сменилась целиком, а не просто камера резко повернулась */
+  isCut(coarse) {
+    return coarse > CUT_HARD || (coarse > CUT_T && this.histDist > CUT_HIST);
   }
 
   diffInfo() {
@@ -1103,7 +1304,7 @@ class FrameGen {
     this.stats.gpuMs += (spent - this.stats.gpuMs) * 0.1;
     // Счётчики рывков показываем за последние 10 секунд
     if (!this.hitchT0) this.hitchT0 = now;
-    if (now - this.hitchT0 >= 10000) { this.hitchShow = { ...this.hitch }; this.hitch = { late: 0, reset: 0, cut: 0, slow: 0 }; this.hitchT0 = now; }
+    if (now - this.hitchT0 >= 10000) { this.hw.usedShow = { used: this.hw.used, late: this.hw.late }; this.hw.used = 0; this.hw.late = 0; this.hitchShow = { ...this.hitch }; this.hitch = { late: 0, reset: 0, cut: 0, slow: 0 }; this.hitchT0 = now; }
     // Видеокарта не успевает — лучше выключить генерацию, чем подвесить картинку
     if (this.stats.gpuMs > SLOW_GPU_MS && !this.noGuard) {
       this.slowFrames = (this.slowFrames || 0) + 1;

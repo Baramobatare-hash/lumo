@@ -57,6 +57,11 @@ Step "Аудиомодуль LumoAudio.exe" {
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
         -p:DebugType=none -o $nativeOut
 }
+Step "Модуль ускорения генерации кадров LumoFlow.exe (NVIDIA)" {
+    dotnet publish native/LumoFlow/LumoFlow.csproj -c Release -r win-x64 --self-contained true `
+        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
+        -p:DebugType=none -o $nativeOut
+}
 
 # 4. Программа
 $distRoot = Join-Path $PSScriptRoot 'dist'

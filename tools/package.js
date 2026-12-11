@@ -5,6 +5,7 @@ const fs = require('fs');
 
 const root = path.join(__dirname, '..');
 const helper = path.join(root, 'native', 'bin', 'LumoAudio.exe');
+const flowHelper = path.join(root, 'native', 'bin', 'LumoFlow.exe');
 
 (async () => {
   const mod = require('@electron/packager');
@@ -13,6 +14,8 @@ const helper = path.join(root, 'native', 'bin', 'LumoAudio.exe');
   const extraResource = [];
   if (fs.existsSync(helper)) extraResource.push(helper);
   else console.warn('ВНИМАНИЕ: native\\bin\\LumoAudio.exe не найден — звук будет только в браузерном режиме');
+  if (fs.existsSync(flowHelper)) extraResource.push(flowHelper);
+  else console.warn('ВНИМАНИЕ: native\\bin\\LumoFlow.exe не найден — ускорение NVIDIA для генерации кадров будет недоступно');
 
   // ffmpeg для эфира и клипов
   try {

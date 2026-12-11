@@ -17,7 +17,7 @@ const el = {
   recTime: $('#recTime'), flash: $('#flash'), toasts: $('#toasts'),
   selVideo: $('#selVideo'), selPreset: $('#selPreset'), selAudio: $('#selAudio'), selOutput: $('#selOutput'),
   segFit: $('#segFit'), selEngine: $('#selEngine'), segBuffer: $('#segBuffer'), chkExclusive: $('#chkExclusive'),
-  chkLowLat: $('#chkLowLat'), chkFG: $('#chkFG'),
+  chkLowLat: $('#chkLowLat'), chkFG: $('#chkFG'), chkFGNv: $('#chkFGNv'),
   btnUpdate: $('#btnUpdate'), updState: $('#updState'), updVersion: $('#updVersion'), chkUpdAuto: $('#chkUpdAuto'), chkAuto: $('#chkAuto'), chkTop: $('#chkTop'), chkHud: $('#chkHud'),
 };
 
@@ -44,6 +44,7 @@ const DEFAULTS = {
   engine: 'native', nCapId: '', nRenId: '', bufferMs: 20, exclusive: false,
   // генерация кадров в превью
   frameGen: false,
+  fgNvidia: true,
   updateAuto: true,
 };
 const S = loadSettings();
@@ -623,7 +624,10 @@ async function retuneNativeAudio() {
 
 function applyFrameGen(announce) {
   el.chkFG.checked = S.frameGen;
+  if (el.chkFGNv) el.chkFGNv.checked = S.fgNvidia;
   if (!fg) return;
+  // Расчёт движения на блоке NVIDIA: модуль запускается только пока генерация включена
+  if (fg.setHw) fg.setHw(S.frameGen && S.fgNvidia, api.flow);
   if (!fg.setEnabled(S.frameGen) && S.frameGen) {
     S.frameGen = false;
     el.chkFG.checked = false;
@@ -996,6 +1000,7 @@ el.chkHud.addEventListener('change', () => { S.showHud = el.chkHud.checked; save
 el.btnUpdate.addEventListener('click', () => (upd.info && upd.info.available ? updateNow() : checkUpdates(true)));
 el.chkUpdAuto.addEventListener('change', () => { S.updateAuto = el.chkUpdAuto.checked; saveSettings(); });
 el.chkFG.addEventListener('change', () => { S.frameGen = el.chkFG.checked; saveSettings(); applyFrameGen(false); });
+if (el.chkFGNv) el.chkFGNv.addEventListener('change', () => { S.fgNvidia = el.chkFGNv.checked; saveSettings(); applyFrameGen(false); });
 
 // Горячие клавиши (по физическим кнопкам — работают и на русской раскладке)
 document.addEventListener('keydown', (e) => {
