@@ -345,6 +345,7 @@ uniform float uFallback;
 uniform int uHyps;
 uniform float uEdgeR;
 uniform float uSharpW;
+uniform float uBorder;
 uniform sampler2D uVis;
 uniform sampler2D uG0;
 uniform sampler2D uG1;
@@ -416,8 +417,18 @@ void main() {
   vec3 p0 = texture(uPrev, uv).rgb;
   vec3 p1 = texture(uCur, uv).rgb;
   const vec3 LW = vec3(0.299, 0.587, 0.114);
+  // У краёв кадра поиск движения слепнет (патчи обрезаны, часть картинки только въезжает).
+  // Движение камеры там почти всегда такое же, как чуть глубже в кадре, — берём его оттуда.
+  vec2 bm = uBorder * px;
+  vec2 uvIn = clamp(uv, bm, 1.0 - bm);
+  float ed = length((uv - uvIn) * uSize) / uBorder;   // 0 внутри, 1 у самого края
   vec2 F = flowEA(uF, uG0, uv, dot(p0, LW));
   vec2 B = flowEA(uB, uG1, uv, dot(p1, LW));
+  if (ed > 0.0) {
+    vec2 Fi = texture(uF, uvIn).xy; vec2 Bi = texture(uB, uvIn).xy;
+    float k = smoothstep(0.0, 0.6, ed);
+    F = mix(F, Fi, k); B = mix(B, Bi, k);
+  }
   if (length(p0 - p1) < 0.03 && (length(F) < 1.5 || hudAt(uv, F, uPrev, uCur, px))) {
     o = vec4(mix(p0, p1, t), 1.0);
     return;
@@ -472,10 +483,6 @@ void main() {
   float wfb = exp(-uFallback * 30.0);
   acc += (t < 0.5 ? p0 : p1) * wfb; wsum += wfb;
   vec3 outc = acc / wsum;
-  // У краёв кадра движение считается плохо (часть картинки только въезжает) — там без фокусов
-  float edge = min(min(uv.x, 1.0 - uv.x) * uSize.x, min(uv.y, 1.0 - uv.y) * uSize.y);
-  float need = length(F) * 0.6 + 6.0;
-  outc = mix(t < 0.5 ? p0 : p1, outc, smoothstep(need * 0.5, need, edge));
   o = vec4(outc, 1.0);
 }`;
 
@@ -519,6 +526,7 @@ class FrameGen {
     this.modeTimer = 0;
     this.stats = { gpuMs: 0, outFps: 0, srcFps: 0, capFps: 0 };
     this.fallback = 0.10;
+    this.border = 32;      // ширина полосы у краёв кадра (px), где движение берём из глубины кадра
     this.hyps = 3;
     this.edgeR = 8;
     this.sharpW = 30;
@@ -543,6 +551,7 @@ class FrameGen {
     this.tNew = 0;
     this.lastT = 0;
     this.lastNow = 0;
+    this.hitch = { late: 0, reset: 0, cut: 0, slow: 0 }; this.hitchShow = null; this.hitchT0 = 0;
     this.frameMs = 1000 / 60;
     this.newCount = 0; this.outCount = 0; this.statT0 = 0;
   }
@@ -585,7 +594,9 @@ class FrameGen {
     const cap = Math.round(this.stats.capFps);
     if (this.mode === 'interp') {
       const src = Math.round(this.stats.srcFps);
-      return `ген. кадров ${src}→${Math.round(this.stats.outFps)} · +${Math.round(this.cadence * this.frameMs)} мс · GPU ${this.stats.gpuMs.toFixed(1)} мс`;
+      const h = this.hitchShow;
+      const hs = h ? ` · за 10 с: опозд ${h.late} · сброс ${h.reset} · сцена ${h.cut} · медл ${h.slow}` : '';
+      return `ген. кадров ${src}→${Math.round(this.stats.outFps)} · +${Math.round(this.cadence * this.frameMs)} мс · GPU ${this.stats.gpuMs.toFixed(1)} мс${hs}`;
     }
     if (this.mode === 'pass') {
       return `ген. кадров: повторов нет, игра в полной частоте захвата ${cap} fps (Δ ${this.diffInfo()})`;
@@ -932,6 +943,7 @@ class FrameGen {
     gl.uniform2f(p.u.uSize, this.W, this.H);
     gl.uniform1i(p.u.uMode, copy ? 1 : 0);
     gl.uniform1f(p.u.uFallback, this.fallback);
+    gl.uniform1f(p.u.uBorder, this.border);
     gl.uniform1i(p.u.uHyps, this.hyps);
     gl.uniform1f(p.u.uEdgeR, this.edgeR);
     gl.uniform1f(p.u.uSharpW, this.sharpW);
@@ -1013,7 +1025,7 @@ class FrameGen {
 
       if (this.cadence <= 1 && this.timeMode) {
         this.flowOk = coarse < CUT_T;
-        if (!this.flowOk) this.temporal = false;
+        if (!this.flowOk) { this.temporal = false; this.hitch.cut++; }
         if (this.flowOk) this.computeFlow(S[this.prevI], S[this.curI]);
         this.output(S[this.prevI], null, 0, true);
         this.tNew = now;
@@ -1022,7 +1034,7 @@ class FrameGen {
         this.output(S[this.curI], null, 0, true);
       } else {
         this.flowOk = coarse < CUT_T;
-        if (!this.flowOk) this.temporal = false;
+        if (!this.flowOk) { this.temporal = false; this.hitch.cut++; }
         if (this.flowOk) this.computeFlow(S[this.prevI], S[this.curI]);
         this.output(S[this.prevI], null, 0, true);
       }
@@ -1042,7 +1054,9 @@ class FrameGen {
         // Новый кадр запаздывает. Показываем то, что пришло с карты, а не застывший кадр:
         // если это и правда повтор, картинка та же; если мы ошиблись — изображение не замрёт.
         this.output(inc, null, 0, true);
+        if (k === this.cadence) this.hitch.late++;
         if (k > Math.max(6, this.cadence * 3)) {
+          this.hitch.reset++;
           // Долго нет «новых» кадров — сбрасываем всё, что выучили, и начинаем заново без задержки
           this.gaps = []; this.diffs = []; this.noise = 0; this.cadence = 1; this.temporal = false;
         }
@@ -1084,7 +1098,12 @@ class FrameGen {
   }
 
   tick(t0, now) {
-    this.stats.gpuMs += (performance.now() - t0 - this.stats.gpuMs) * 0.1;
+    const spent = performance.now() - t0;
+    if (spent > 16) this.hitch.slow++;
+    this.stats.gpuMs += (spent - this.stats.gpuMs) * 0.1;
+    // Счётчики рывков показываем за последние 10 секунд
+    if (!this.hitchT0) this.hitchT0 = now;
+    if (now - this.hitchT0 >= 10000) { this.hitchShow = { ...this.hitch }; this.hitch = { late: 0, reset: 0, cut: 0, slow: 0 }; this.hitchT0 = now; }
     // Видеокарта не успевает — лучше выключить генерацию, чем подвесить картинку
     if (this.stats.gpuMs > SLOW_GPU_MS && !this.noGuard) {
       this.slowFrames = (this.slowFrames || 0) + 1;
