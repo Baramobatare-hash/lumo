@@ -574,6 +574,7 @@ class FrameGen {
     this.waitTimer = 0;
     this.stalled = false;
     this.lastOut = 0;
+    this.lastRaf = 0;
   }
 
   /** Включить/выключить расчёт движения на видеокарте NVIDIA. api — window.api.flow из preload. */
@@ -1279,16 +1280,22 @@ class FrameGen {
         this.flowOk = !this.isCut(coarse);
         if (!this.flowOk) { this.temporal = false; this.hitch.cut++; }
         this.startFlow(S[this.curI]);
-        this.output(S[this.prevI], null, 0, true);
+        // Если кадры рисуются по экрану (rafTick), настоящий кадр он и покажет в свой момент;
+        // нарисуй мы его здесь — затёрли бы промежуточный кадр, который ещё не успел показаться
+        if (!this.rafAlive(now)) this.output(S[this.prevI], null, 0, true);
         this.tNew = now;
-        this.lastT = 0;
+        this.lastT = this.rafAlive(now) ? -1 : 0;
       } else if (this.cadence <= 1) {
         this.output(S[this.curI], null, 0, true);
       } else {
         this.flowOk = !this.isCut(coarse);
         if (!this.flowOk) { this.temporal = false; this.hitch.cut++; }
         this.startFlow(S[this.curI]);
-        this.output(S[this.prevI], null, 0, true);
+        // Если кадры рисуются по экрану (rafTick), настоящий кадр он и покажет в свой момент;
+        // нарисуй мы его здесь — затёрли бы промежуточный кадр, который ещё не успел показаться
+        if (!this.rafAlive(now)) this.output(S[this.prevI], null, 0, true);
+        this.tNew = now;
+        this.lastT = this.rafAlive(now) ? -1 : 0;
       }
     } else {
       this.sinceNew++;
@@ -1300,7 +1307,9 @@ class FrameGen {
         this.output(inc, null, 0, true);
       } else if (k < this.cadence) {
         const t = k / this.cadence;
-        if (this.flowOk && !this.flowReady && this.hw.pairId && this.hwActive()) {
+        if (this.flowOk && this.rafAlive(now)) {
+          // Промежуточные кадры рисует rafTick с частотой монитора (100 Гц → 3 кадра между настоящими)
+        } else if (this.flowOk && !this.flowReady && this.hw.pairId && this.hwActive()) {
           // Ответ NVIDIA вот-вот придёт: покажем промежуточный кадр, как только он будет (или через HW_WAIT_MS)
           this.pendingOut = { t, pairId: this.hw.pairId };
           clearTimeout(this.waitTimer);
@@ -1333,16 +1342,29 @@ class FrameGen {
       this.hitch.stall = (this.hitch.stall || 0) + 1;
       this.canvas.classList.remove('on');
     }
-    if (!this.timeMode || !this.hasPrev || !this.flowOk || !this.sets || !this.gl) return;
-    const t = (now - this.tNew) / this.frameMs;
-    if (t > 0.12 && t < 0.98 && t - this.lastT > 0.1) {
-      try {
-        // Ответ NVIDIA ещё не пришёл — до середины интервала можно подождать, дальше считаем сами
-        if (!this.ensureFlow(t < 0.5)) return;
-        this.output(this.sets[this.prevI], this.sets[this.curI], t, false);
-        this.lastT = t;
-      } catch (e) { console.error('[framegen]', e); }
-    }
+    this.lastRaf = performance.now();
+    const paced = this.timeMode || (this.cadence >= 2 && this.sinceNew < this.cadence);
+    if (!paced || !this.hasPrev || !this.flowOk || !this.sets || !this.gl) return;
+    // Время между настоящими кадрами игры: при захвате 30 fps — кадр карты, иначе cadence кадров карты
+    const period = this.timeMode ? this.frameMs : this.cadence * this.frameMs;
+    const t = (now - this.tNew) / period;
+    // Каждый кадр экрана показывает картинку ровно для своего момента времени, включая настоящий кадр (t≈0):
+    // так ритм ровный при любой частоте монитора (100 Гц → 3,3 кадра на кадр игры)
+    if (t >= 0.98 || t - this.lastT < 0.04) return;
+    try {
+      // Ответ NVIDIA ещё не пришёл — до середины интервала ждём его, показывая настоящий кадр
+      if (t < 0.08 || !this.ensureFlow(t < 0.5)) {
+        if (this.lastT !== 0) { this.output(this.sets[this.prevI], null, 0, true); this.lastT = 0; }
+        return;
+      }
+      this.output(this.sets[this.prevI], this.sets[this.curI], t, false);
+      this.lastT = t;
+    } catch (e) { console.error('[framegen]', e); }
+  }
+
+  /** Работает ли отрисовка по кадрам монитора (окно видно и не приторможено) */
+  rafAlive(now) {
+    return this.lastRaf > 0 && performance.now() - this.lastRaf < 50;
   }
 
   /** Новый кадр пришёл: движение для пары (прошлый→новый) — в модуль NVIDIA или посчитаем сами при выводе */
