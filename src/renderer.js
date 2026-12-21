@@ -554,10 +554,12 @@ function meterLoop() {
 function startFrameMeter() {
   cancelFrameMeter();
   if (typeof video.requestVideoFrameCallback !== 'function') return;
+  frozen.last = performance.now();
   let frames = 0;
   let t0 = performance.now();
   const tick = (now) => {
     frames++;
+    frozen.last = performance.now();
     const dt = now - t0;
     if (dt >= 1000) {
       st.fps = Math.round((frames * 1000) / dt);
@@ -569,6 +571,24 @@ function startFrameMeter() {
   };
   st.vfc = video.requestVideoFrameCallback(tick);
 }
+
+/* Карта «жива», но кадры не идут (дешёвые карты так зависают) — переподключаемся сами */
+const frozen = { last: 0, tries: 0, since: 0 };
+setInterval(() => {
+  const now = performance.now();
+  if (st.phase !== 'live' || st.busy || document.hidden || !frozen.last) { if (st.phase === 'live') frozen.last = now; return; }
+  if (now - frozen.last < 3000) { if (now - frozen.since > 60000) frozen.tries = 0; return; }
+  // Во время записи или стрима не рвём: там переподключение дороже паузы
+  if (st.recorder || app.classList.contains('streaming')) return;
+  if (now - frozen.last < Math.min(120000, 6000 * 3 ** frozen.tries)) return;
+  frozen.tries++;
+  frozen.since = now;
+  frozen.last = 0;
+  teardown();
+  setPhase('lost');
+  toast('Карта захвата перестала присылать кадры — переподключаюсь', 'warn');
+  scheduleRetry(500);
+}, 1000);
 
 function cancelFrameMeter() {
   if (st.vfc) { video.cancelVideoFrameCallback(st.vfc); st.vfc = 0; }

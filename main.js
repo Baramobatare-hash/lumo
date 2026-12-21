@@ -60,6 +60,18 @@ function createWindow() {
     }
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  // Окно упало (драйвер, нехватка памяти) — перезагружаем его, а не оставляем пустым
+  let crashes = [];
+  win.webContents.on('render-process-gone', (_e, d) => {
+    if (d.reason === 'clean-exit') return;
+    console.error('[Lumo] окно упало:', d.reason, d.exitCode);
+    const t = Date.now();
+    crashes = crashes.filter((x) => t - x < 60000);
+    crashes.push(t);
+    flowStop();
+    if (crashes.length <= 3) setTimeout(() => { if (win && !win.isDestroyed()) win.reload(); }, 500);
+  });
 }
 
 app.whenReady().then(() => {
@@ -325,6 +337,7 @@ ipcMain.handle('flow:stop', () => { flowStop(); return { ok: true }; });
 ipcMain.on('flow:frame', (_e, m) => {
   const p = flow.proc;
   if (!p || !m || !m.data) return;
+  if (p.stdin.writableLength > 8 * 1024 * 1024) return; // модуль завис — не копим кадры в памяти, Lumo его перезапустит
   const h = Buffer.alloc(16);
   h.write('LFQ1', 0, 'ascii');
   h.writeUInt32LE(m.id >>> 0, 4);

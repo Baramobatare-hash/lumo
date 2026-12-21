@@ -12,6 +12,10 @@
 
 const DUP_MIN = 0.6;       // порог «кадр повторился», в единицах яркости 0..255 (по 5% самых изменившихся участков 1/32)
 const HW_WAIT_MS = 10;
+const HW_DELAY_MAX = 16;     // на сколько мс можно сдвинуть показ, чтобы ответ NVIDIA успевал к первому промежуточному кадру
+const HW_SILENT_MS = 1500;   // модуль NVIDIA молчит дольше — перезапускаем
+const PAUSE_MS = 10000;      // пауза генерации, если видеокарта не успевает; потом включаемся снова
+const HARD_RESET = 60;       // столько кадров карты без «новых» — забываем всё, что выучили
 const STALL_MS = 150;       // дольше без нового кадра на экране — показываем живое видео       // сколько можно подождать ответ NVIDIA для промежуточного кадра, прежде чем считать самим
 const CUT_T = 28;          // выше — возможная смена сцены (средняя разница яркости на уровне 1/32)
 const CUT_HIST = 0.6;      // …и только если заметно поменялась гистограмма яркости: при резком повороте камеры она почти та же
@@ -568,13 +572,15 @@ class FrameGen {
     this.rafTick = this.rafTick.bind(this);
     // Аппаратный расчёт движения NVIDIA (модуль LumoFlow). Если не отвечает вовремя — считаем сами.
     this.hw = { want: false, state: 'off', api: null, gpu: '', err: '', perf: 5 /* лучшее качество: ~8 мс на RTX 3050 */, id: 0, pairId: 0, inflight: 0,
-      seq: -1, newSeq: 0, ms: 0, used: 0, late: 0, usedShow: null, listening: false };
+      seq: -1, newSeq: 0, ms: 0, used: 0, late: 0, usedShow: null, listening: false,
+      delay: 8, lastReply: 0, startedAt: 0, restarts: 0, retryTimer: 0 };
     this.flowReady = false;
     this.pendingOut = null;
     this.waitTimer = 0;
     this.stalled = false;
     this.lastOut = 0;
     this.lastRaf = 0;
+    this.errTimes = []; this.pauses = [];
   }
 
   /** Включить/выключить расчёт движения на видеокарте NVIDIA. api — window.api.flow из preload. */
@@ -584,14 +590,39 @@ class FrameGen {
     if (api) hw.api = api;
     if (hw.api && !hw.listening) { hw.listening = true; hw.api.onMsg((m) => this.onHwMsg(m)); }
     if (hw.want && (hw.state === 'off' || hw.state === 'failed')) {
-      hw.state = 'starting'; hw.err = ''; hw.seq = -1; hw.inflight = 0;
-      hw.api.start().then((r) => {
-        if (!r || !r.ok) { hw.state = 'failed'; hw.err = (r && r.error) || 'не запустился'; }
-      }).catch((e) => { hw.state = 'failed'; hw.err = String(e && e.message || e); });
+      clearTimeout(hw.retryTimer); hw.restarts = 0;
+      this.startHw();
     } else if (!hw.want && hw.state !== 'off') {
+      clearTimeout(hw.retryTimer);
       hw.state = 'off';
       if (hw.api) hw.api.stop();
     }
+  }
+
+  startHw() {
+    const hw = this.hw;
+    hw.state = 'starting'; hw.err = ''; hw.seq = -1; hw.inflight = 0; hw.pairId = 0;
+      hw.api.start().then((r) => {
+        if (!r || !r.ok) { hw.state = 'failed'; hw.err = (r && r.error) || 'не запустился'; }
+      }).catch((e) => { hw.state = 'failed'; hw.err = String(e && e.message || e); });
+  }
+
+  /** Модуль NVIDIA сломался или замолчал: считаем сами, а его через паузу запускаем заново */
+  hwFail(why) {
+    const hw = this.hw;
+    const worked = hw.state === 'on';
+    if (hw.state === 'failed' || hw.state === 'off') return;
+    hw.err = why; hw.state = 'failed'; hw.inflight = 0; hw.seq = -1; hw.pairId = 0; hw.msg = null;
+    console.warn('[framegen] NVIDIA:', why);
+    // Не запустился ни разу (нет драйвера или подходящей видеокарты) — повторять незачем
+    if (!worked || !hw.want || hw.restarts >= 5) return;
+    const wait = 1000 * 2 ** hw.restarts++;
+    clearTimeout(hw.retryTimer);
+    hw.retryTimer = setTimeout(async () => {
+      if (!hw.want || hw.state !== 'failed') return;
+      try { await hw.api.stop(); } catch { /* уже закрыт */ }
+      if (hw.want && hw.state === 'failed') this.startHw();
+    }, wait);
   }
 
   hwActive() {
@@ -601,19 +632,26 @@ class FrameGen {
   onHwMsg(m) {
     const hw = this.hw;
     if (!m) return;
-    if (m.kind === 1) { hw.gpu = m.text; if (hw.want) hw.state = 'on'; return; }
+    if (m.kind === 1) { hw.gpu = m.text; if (hw.want) { hw.state = 'on'; hw.startedAt = hw.lastReply = performance.now(); } return; }
     if (m.kind === 2) {
       // Ошибка модуля: дальше считаем движение сами, как раньше
-      hw.err = m.text || 'ошибка';
-      hw.state = 'failed'; hw.inflight = 0; hw.seq = -1;
-      console.warn('[framegen] NVIDIA:', hw.err);
+      this.hwFail(m.text || 'ошибка');
       return;
     }
     hw.inflight = Math.max(0, hw.inflight - 1);
+    hw.lastReply = performance.now();
+    if (hw.restarts && hw.lastReply - hw.startedAt > 60000) hw.restarts = 0;
     if (m.kind !== 0) return;
     hw.ms += (m.ms - hw.ms) * 0.2;
+    if (m.id === hw.pairId) {
+      // Через сколько после нового кадра приходит ответ: на столько сдвигаем показ (растёт быстро, спадает медленно)
+      const lag = Math.min(HW_DELAY_MAX, Math.max(0, hw.lastReply - this.tNew + 1));
+      hw.delay += (lag - hw.delay) * (lag > hw.delay ? 0.3 : 0.03);
+    }
     // Ответ для текущей пары, которую ещё не посчитали сами — берём
     if (m.id !== hw.pairId || this.flowReady || !this.enabled || !this.gl || !this.sets) return;
+    // Прошлая пара ещё на экране — применим ответ, когда дойдёт очередь новой
+    if (this.old && this.old.ok && this.rafAlive()) { hw.msg = m; return; }
     try {
       this.applyHwFlow(m);
       hw.used++;
@@ -638,18 +676,23 @@ class FrameGen {
     const hw = this.hw;
     const gl = this.gl;
     const L = set.lum[0];
+    hw.pairId = 0;
+    // Модуль не отвечает — не копим кадры в памяти; молчит долго — перезапускаем
+    if (hw.inflight > 0 && performance.now() - hw.lastReply > HW_SILENT_MS) { this.hwFail('модуль не отвечает'); return false; }
+    if (hw.inflight >= 3) return false;
     const pp = this.p.pack;
     this.pass(pp, this.packT);
     this.bindTex(0, L.tex, pp.u.uSrc);
     this.draw();
     const seq = hw.newSeq;
     // Модуль помнит прошлый кадр сам; если какой-то кадр ему не отправили — пусть начнёт заново
-    const continuous = hw.seq === seq - 1 && hw.inflight < 3;
+    const continuous = hw.seq === seq - 1;
     const flags = (continuous ? 0 : 2) | (pairWanted ? 0 : 1);
     hw.id = (hw.id + 1) >>> 0 || 1;
     // Кадр забираем с видеокарты без ожидания (буфер + метка готовности): под нагрузкой в тяжёлой сцене
     // синхронное чтение останавливало бы всю программу, пока видеокарта не доделает очередь работы
-    this.readAsync(this.packT, { id: hw.id, w: L.w, h: L.h, perf: hw.perf, flags });
+    if (!hw.inflight) hw.lastReply = performance.now(); // отсчёт молчания — от первого неотвеченного кадра
+    if (!this.readAsync(this.packT, { id: hw.id, w: L.w, h: L.h, perf: hw.perf, flags })) return false;
     hw.inflight++;
     hw.seq = seq;
     const waiting = continuous && pairWanted;
@@ -663,7 +706,9 @@ class FrameGen {
     if (!this.pbos) this.pbos = [];
     let pb = this.pbos.find((b) => !b.busy && b.size === size);
     if (!pb) {
-      if (this.pbos.length >= 4) { this.pbos.forEach((b) => gl.deleteBuffer(b.buf)); this.pbos = []; this.readQ = []; }
+      // Буферы старого размера больше не нужны
+      this.pbos = this.pbos.filter((b) => { if (b.busy || b.size === size) return true; gl.deleteBuffer(b.buf); return false; });
+      if (this.pbos.length >= 4) return false; // видеокарта не отдала прошлые кадры — этот пропускаем
       pb = { buf: gl.createBuffer(), size, busy: false };
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb.buf);
       gl.bufferData(gl.PIXEL_PACK_BUFFER, size, gl.STREAM_READ);
@@ -678,7 +723,8 @@ class FrameGen {
     gl.flush();
     if (!this.readQ) this.readQ = [];
     this.readQ.push({ pb, sync, msg, t: performance.now() });
-    if (this.readQ.length === 1) this.pollReads();
+    if (this.readQ.length === 1) setTimeout(() => this.pollReads(), 0);
+    return true;
   }
 
   /** Отправляем готовые кадры строго по порядку */
@@ -694,10 +740,11 @@ class FrameGen {
       q.shift();
       gl.deleteSync(r.sync);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, r.pb.buf);
-      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.packBuf);
+      const buf = this.packBuf && this.packBuf.length === r.pb.size ? this.packBuf : new Uint8Array(r.pb.size);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, buf);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       r.pb.busy = false;
-      if (this.hw.want && this.hw.api) this.hw.api.frame({ ...r.msg, data: this.packBuf });
+      if (this.hw.want && this.hw.state === 'on') this.hw.api.frame({ ...r.msg, data: buf });
     }
   }
 
@@ -728,6 +775,12 @@ class FrameGen {
   /** Движение для текущей пары готово? Если ответ NVIDIA не успел — считаем сами прямо сейчас. */
   ensureFlow(canWait) {
     if (this.flowReady) return true;
+    const m = this.hw.msg;
+    this.hw.msg = null;
+    if (m && m.id === this.hw.pairId) {
+      this.applyHwFlow(m);
+      if (this.flowReady) { this.hw.used++; return true; }
+    }
     if (canWait && this.hw.pairId && this.hwActive()) return false;
     if (this.hw.pairId) {
       this.hw.late++; this.hw.pairId = 0;
@@ -741,8 +794,13 @@ class FrameGen {
   }
 
   reset() {
+    this.freeAll(); // иначе текстуры прошлого запуска остаются в видеопамяти
     this.W = 0; this.H = 0;
     this.sets = null;
+    this.lateShown = false; if (this.hw) this.hw.msg = null;
+    this.old = null; this.lastPrev = null; this.lastCur = null; this.temporal = false;
+    this.lastPresented = 0; this.frameMsS = 1000 / 60; this.frameN = 0; this.pausedUntil = 0; this.slowFrames = 0;
+    if (this.stats) this.stats.gpuMs = 0;
     this.prevI = 0; this.curI = 1; this.inI = 2;
     this.hasCur = false; this.hasPrev = false;
     this.sinceNew = 0;
@@ -779,6 +837,7 @@ class FrameGen {
 
   setEnabled(v) {
     v = !!v;
+    this.wantBack = false;
     if (v && !this.initGl()) {
       this.enabled = false;
       this.setMode('off', true);
@@ -794,6 +853,8 @@ class FrameGen {
       if (this.vfc) { this.video.cancelVideoFrameCallback(this.vfc); this.vfc = 0; }
       if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
       this.setMode('off', true);
+      clearTimeout(this.waitTimer); this.pendingOut = null;
+      this.freeAll(); // выключено — видеопамять не держим
     }
     return true;
   }
@@ -801,6 +862,7 @@ class FrameGen {
   hudText() {
     if (!this.enabled) return '';
     const cap = Math.round(this.stats.capFps);
+    if (this.pausedUntil) return 'ген. кадров: пауза, видеокарта занята — включится сама';
     if (this.mode === 'interp') {
       const src = Math.round(this.stats.srcFps);
       const h = this.hitchShow;
@@ -812,7 +874,7 @@ class FrameGen {
         const u = hw.usedShow; const all = u.used + u.late;
         nv = ` · NVIDIA ${hw.ms.toFixed(1)} мс, вовремя ${all ? Math.round(u.used * 100 / all) : 100}%`;
       } else if (hw.want && hw.state !== 'off') nv = ' · NVIDIA: запуск';
-      return `ген. кадров ${src}→${Math.round(this.stats.outFps)} · +${Math.round(this.cadence * this.frameMs)} мс · GPU ${this.stats.gpuMs.toFixed(1)} мс${nv}${hs}`;
+      return `ген. кадров ${src}→${Math.round(this.stats.outFps)} · +${this.delayMs()} мс · GPU ${this.stats.gpuMs.toFixed(1)} мс${nv}${hs}`;
     }
     if (this.mode === 'pass') {
       return `ген. кадров: повторов нет, игра в полной частоте захвата ${cap} fps (Δ ${this.diffInfo()})`;
@@ -821,6 +883,32 @@ class FrameGen {
   }
 
   /* ---------- WebGL ---------- */
+
+  /** Драйвер сбросил видеокарту: ждём, пока она вернётся, и включаемся снова сами */
+  bindContextEvents() {
+    if (this.ctxBound) return;
+    this.ctxBound = true;
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      const was = this.enabled;
+      this.gl = null; this.sets = null; this.pbos = []; this.readQ = [];
+      this.hw.inflight = 0; this.hw.seq = -1; this.hw.pairId = 0;
+      this.failed = 'видеокарта сбросила WebGL';
+      this.setEnabled(false);
+      this.wantBack = was;
+      clearTimeout(this.lostTimer);
+      this.lostTimer = setTimeout(() => {
+        if (this.wantBack) { this.wantBack = false; if (this.onError) this.onError(this.failed); }
+      }, 15000);
+    });
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      clearTimeout(this.lostTimer);
+      this.failed = '';
+      const back = this.wantBack;
+      this.wantBack = false;
+      if (back) this.setEnabled(true);
+    });
+  }
 
   initGl() {
     if (this.gl) return true;
@@ -852,13 +940,7 @@ class FrameGen {
         out: this.program(FS_OUT),
       };
       this.readBuf = null;
-      this.canvas.addEventListener('webglcontextlost', (e) => {
-        e.preventDefault();
-        this.gl = null;
-        this.failed = 'видеокарта сбросила WebGL';
-        this.setEnabled(false);
-        if (this.onError) this.onError(this.failed);
-      });
+      this.bindContextEvents();
       return true;
     } catch (e) {
       this.failed = e.message || String(e);
@@ -1201,19 +1283,54 @@ class FrameGen {
 
   loop() {
     if (!this.enabled) return;
-    this.vfc = this.video.requestVideoFrameCallback((now) => {
-      try { this.onFrame(now); } catch (e) {
+    this.vfc = this.video.requestVideoFrameCallback((now, meta) => {
+      try {
+        if (this.pausedUntil) {
+          if (performance.now() < this.pausedUntil) { this.loop(); return; }
+          this.reset();
+          this.canvas.classList.add('on');
+        }
+        this.onFrame(now, meta);
+      } catch (e) {
         console.error('[framegen]', e);
-        this.failed = e.message || String(e);
-        this.setEnabled(false);
-        if (this.onError) this.onError(this.failed);
-        return;
+        if (!this.recover(e)) return;
       }
       this.loop();
     });
   }
 
-  onFrame(now) {
+  /** Ошибка в обработке кадра. Разовую переживаем, частые — пауза, и только если паузы не помогают — выключаемся */
+  recover(e) {
+    const t = performance.now();
+    this.errTimes = this.errTimes.filter((x) => t - x < 10000);
+    this.errTimes.push(t);
+    if (this.errTimes.length < 5) {
+      if (this.gl) this.reset();
+      return true;
+    }
+    this.errTimes = [];
+    return this.pause(e.message || String(e));
+  }
+
+  /** Показываем живое видео и пробуем снова через PAUSE_MS */
+  pause(why) {
+    const t = performance.now();
+    this.pauses = this.pauses.filter((x) => t - x < 180000);
+    this.pauses.push(t);
+    if (this.pauses.length > 3) {
+      this.pauses = [];
+      this.failed = why;
+      this.setEnabled(false);
+      if (this.onError) this.onError(why);
+      return false;
+    }
+    this.pausedUntil = t + PAUSE_MS;
+    this.canvas.classList.remove('on');
+    this.setMode('pass');
+    return true;
+  }
+
+  onFrame(now, meta) {
     const v = this.video;
     const W = v.videoWidth; const H = v.videoHeight;
     if (!W || !H || !this.gl) return;
@@ -1221,10 +1338,21 @@ class FrameGen {
     if (W !== this.W || H !== this.H || !this.sets) this.alloc(W, H);
 
     if (this.lastNow) {
-      const dt = now - this.lastNow;
-      if (dt > 2 && dt < 100) this.frameMs += (dt - this.frameMs) * 0.05;
+      // Кадры карты, которые мы не увидели (программа была занята): учитываем, иначе сбивается ритм
+      const pf = (meta && meta.presentedFrames) || 0;
+      const missed = pf && this.lastPresented ? Math.min(5, Math.max(0, pf - this.lastPresented - 1)) : 0;
+      const dt = (now - this.lastNow) / (missed + 1);
+      if (dt > 2 && dt < 100) {
+        this.frameMs += (dt - this.frameMs) * 0.05;
+        // Для часов показа нужна оценка поспокойнее
+        this.frameMsS += (dt - this.frameMsS) * (this.frameN++ < 60 ? 0.05 : 0.01);
+        if (Math.abs(this.frameMsS - this.frameMs) > this.frameMs * 0.2) this.frameMsS = this.frameMs;
+      }
+      this.sinceNew += missed;
     }
+    this.lastPresented = (meta && meta.presentedFrames) || 0;
     this.lastNow = now;
+    this.old = null; // сейчас перезапишем самый старый кадр
 
     const gl = this.gl;
     const S = this.sets;
@@ -1249,14 +1377,18 @@ class FrameGen {
     const dupT = Math.min(AUTO_T_MAX, this.autoT !== null ? Math.max(DUP_MIN, this.autoT) : Math.max(DUP_MIN, this.noise * 3));
     // Карта сама отдаёт ~30 fps: настоящих повторов нет, каждый кадр новый — даже если в кадре почти ничего не меняется
     // (иначе в спокойной сцене картинка застывает, пока не начнёшь двигаться)
-    const slowCap = this.cadence <= 1 && this.frameMs > SLOW_CAPTURE_MS;
+    const slowCap = this.frameMs > (this.timeMode ? SLOW_CAPTURE_MS - 3 : SLOW_CAPTURE_MS);
+    if (slowCap && this.cadence > 1) { this.cadence = 1; this.gaps = []; }
     const isNew = fine > dupT || slowCap;
     // Шум учим только по явным повторам и с потолком — иначе порог «разгоняется» и картинка замирает
     if (!isNew && fine < DUP_MIN * 2) this.noise = Math.min(NOISE_MAX, this.noise + (fine - this.noise) * 0.05);
     // Карта сама отдаёт ~30 fps — повторов не будет, дорисовываем между кадрами по частоте монитора
-    this.timeMode = this.cadence <= 1 && this.frameMs > SLOW_CAPTURE_MS;
+    this.timeMode = slowCap;
 
     if (isNew) {
+      const oldOk = this.flowReady && this.flowOk && !this.lateShown;
+      this.lateShown = false;
+      this.hw.msg = null;
       const gap = this.sinceNew + 1;
       this.sinceNew = 0;
       if (gap <= MAX_GAP) {
@@ -1269,6 +1401,8 @@ class FrameGen {
       this.prevI = this.curI;
       this.curI = this.inI;
       this.inI = oldPrev;
+      // Прошлая пара ещё цела до следующего кадра карты — доигрываем её, пока NVIDIA считает новую
+      this.old = { a: oldPrev, b: this.prevI, ok: oldOk, t: this.lastT };
       this.hasPrev = true;
       this.newCount++;
       this.hw.newSeq++;
@@ -1283,7 +1417,7 @@ class FrameGen {
         // Если кадры рисуются по экрану (rafTick), настоящий кадр он и покажет в свой момент;
         // нарисуй мы его здесь — затёрли бы промежуточный кадр, который ещё не успел показаться
         if (!this.rafAlive(now)) this.output(S[this.prevI], null, 0, true);
-        this.tNew = now;
+        this.tNew = this.nextClock(now);
         this.lastT = this.rafAlive(now) ? -1 : 0;
       } else if (this.cadence <= 1) {
         this.output(S[this.curI], null, 0, true);
@@ -1294,7 +1428,7 @@ class FrameGen {
         // Если кадры рисуются по экрану (rafTick), настоящий кадр он и покажет в свой момент;
         // нарисуй мы его здесь — затёрли бы промежуточный кадр, который ещё не успел показаться
         if (!this.rafAlive(now)) this.output(S[this.prevI], null, 0, true);
-        this.tNew = now;
+        this.tNew = this.nextClock(now);
         this.lastT = this.rafAlive(now) ? -1 : 0;
       }
     } else {
@@ -1307,7 +1441,7 @@ class FrameGen {
         this.output(inc, null, 0, true);
       } else if (k < this.cadence) {
         const t = k / this.cadence;
-        if (this.flowOk && this.rafAlive(now)) {
+        if (this.rafAlive(now)) {
           // Промежуточные кадры рисует rafTick с частотой монитора (100 Гц → 3 кадра между настоящими)
         } else if (this.flowOk && !this.flowReady && this.hw.pairId && this.hwActive()) {
           // Ответ NVIDIA вот-вот придёт: покажем промежуточный кадр, как только он будет (или через HW_WAIT_MS)
@@ -1320,8 +1454,11 @@ class FrameGen {
         // Новый кадр запаздывает. Показываем то, что пришло с карты, а не застывший кадр:
         // если это и правда повтор, картинка та же; если мы ошиблись — изображение не замрёт.
         this.output(inc, null, 0, true);
+        this.lateShown = true; // новый кадр уже на экране — конец прошлой пары больше не доигрываем
         if (k === this.cadence) this.hitch.late++;
-        if (k > Math.max(6, this.cadence * 3)) {
+        // Игра замерла ненадолго (меню, стоишь на месте) — ритм помним, чтобы сразу продолжить без рывка
+        if (k >= HARD_RESET) {
+          this.sinceNew = 0;
           this.hitch.reset++;
           // Долго нет «новых» кадров — сбрасываем всё, что выучили, и начинаем заново без задержки
           this.gaps = []; this.diffs = []; this.noise = 0; this.cadence = 1; this.temporal = false;
@@ -1331,11 +1468,25 @@ class FrameGen {
     this.tick(t0, now);
   }
 
-  /** Дорисовка по частоте монитора, когда сама карта отдаёт ~30 fps */
+  /** Время между настоящими кадрами игры */
+  period() {
+    return this.timeMode ? this.frameMsS : this.cadence * this.frameMsS;
+  }
+
+  /** Ровные часы показа: приход кадров дрожит на ±кадр монитора, поэтому время пары берём сглаженное */
+  nextClock(now) {
+    const P = this.period();
+    const err = now - (this.tNew + P);
+    if (!this.tNew || Math.abs(err) > P * 0.45) return now;
+    return this.tNew + P + err * 0.12;
+  }
+
+  /** Дорисовка по частоте монитора */
   rafTick(now) {
     this.raf = 0;
     if (!this.enabled) return;
     this.raf = requestAnimationFrame(this.rafTick);
+    if (this.pausedUntil) return;
     // Страховка: дорисованная картинка давно не обновлялась — показываем живое видео с карты, а не застывший кадр
     if (this.hasCur && !this.stalled && this.lastOut && performance.now() - this.lastOut > STALL_MS) {
       this.stalled = true;
@@ -1344,20 +1495,31 @@ class FrameGen {
     }
     this.lastRaf = performance.now();
     const paced = this.timeMode || (this.cadence >= 2 && this.sinceNew < this.cadence);
-    if (!paced || !this.hasPrev || !this.flowOk || !this.sets || !this.gl) return;
-    // Время между настоящими кадрами игры: при захвате 30 fps — кадр карты, иначе cadence кадров карты
-    const period = this.timeMode ? this.frameMs : this.cadence * this.frameMs;
-    const t = (now - this.tNew) / period;
-    // Каждый кадр экрана показывает картинку ровно для своего момента времени, включая настоящий кадр (t≈0):
-    // так ритм ровный при любой частоте монитора (100 Гц → 3,3 кадра на кадр игры)
-    if (t >= 0.98 || t - this.lastT < 0.04) return;
+    if (!paced || !this.hasPrev || !this.sets || !this.gl) return;
+    const S = this.sets;
+    const P = this.period();
+    const hwOn = this.hwActive() && this.hw.state === 'on';
+    const t = (now - this.tNew - (hwOn ? this.hw.delay : 0)) / P;
     try {
-      // Ответ NVIDIA ещё не пришёл — до середины интервала ждём его, показывая настоящий кадр
-      if (t < 0.08 || !this.ensureFlow(t < 0.5)) {
-        if (this.lastT !== 0) { this.output(this.sets[this.prevI], null, 0, true); this.lastT = 0; }
+      if (t < 0 && this.old && this.old.ok && !this.flowReady) {
+        // Движение новой пары ещё считается — доигрываем конец прошлой
+        const o = 1 + t;
+        if (o > 0.08 && o < 0.98 && o > this.old.t) { this.output(S[this.old.a], S[this.old.b], o, false); return; }
+      }
+      // Каждый кадр экрана показывает картинку ровно для своего момента времени, включая настоящий кадр (t≈0)
+      if (t >= 0.98 || Math.max(t, 0) - this.lastT < 0.04) return;
+      if (!this.flowOk) {
+        // Смена сцены: дорисовывать нечего, показываем ближайший настоящий кадр
+        this.output(t < 0.5 ? S[this.prevI] : S[this.curI], null, 0, true);
+        this.lastT = t < 0.5 ? 0 : 0.97;
         return;
       }
-      this.output(this.sets[this.prevI], this.sets[this.curI], t, false);
+      // Ответ NVIDIA ещё не пришёл — до середины интервала ждём его, показывая настоящий кадр
+      if (t < 0.08 || !this.ensureFlow(t < 0.5)) {
+        if (this.lastT !== 0) { this.output(S[this.prevI], null, 0, true); this.lastT = 0; this.old = null; }
+        return;
+      }
+      this.output(S[this.prevI], S[this.curI], t, false);
       this.lastT = t;
     } catch (e) { console.error('[framegen]', e); }
   }
@@ -1410,7 +1572,8 @@ class FrameGen {
       this.slowFrames = (this.slowFrames || 0) + 1;
       if (this.slowFrames > 120) {
         this.slowFrames = 0;
-        throw new Error(`видеокарта не успевает (${Math.round(this.stats.gpuMs)} мс на кадр) — попробуй режим захвата 720p или 1080p`);
+        this.pause(`видеокарта не успевает (${Math.round(this.stats.gpuMs)} мс на кадр) — попробуй режим захвата 720p или 1080p`);
+        return;
       }
     } else this.slowFrames = 0;
     if (!this.statT0) this.statT0 = now;
@@ -1424,21 +1587,25 @@ class FrameGen {
     this.setMode(this.cadence > 1 || this.timeMode ? 'interp' : 'pass');
   }
 
+  delayMs() {
+    return Math.round(this.period() + (this.hwActive() && this.hw.state === 'on' ? 10 : 0));
+  }
+
   setMode(m, now) {
     this.mode = m;
-    const delay = m === 'interp' ? Math.round(this.cadence * this.frameMs) : 0;
+    const delay = m === 'interp' ? this.delayMs() : 0;
     const same = this.reported.mode === m && Math.abs(this.reported.delay - delay) < 6;
     if (same) { clearTimeout(this.modeTimer); this.modeTimer = 0; return; }
     if (this.modeTimer && !now) return;
     clearTimeout(this.modeTimer);
     const fire = () => {
       this.modeTimer = 0;
-      const d = this.mode === 'interp' ? Math.round(this.cadence * this.frameMs) : 0;
+      const d = this.mode === 'interp' ? this.delayMs() : 0;
       this.reported = { mode: this.mode, delay: d };
       this.listeners.forEach((fn) => fn(this.mode, d));
     };
     if (now) fire();
-    else this.modeTimer = setTimeout(fire, MODE_DEBOUNCE);
+    else this.modeTimer = setTimeout(fire, delay < this.reported.delay ? MODE_DEBOUNCE * 5 : MODE_DEBOUNCE);
   }
 }
 
