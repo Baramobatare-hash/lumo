@@ -17,6 +17,10 @@ const flowHelper = path.join(root, 'native', 'bin', 'LumoFlow.exe');
   if (fs.existsSync(flowHelper)) extraResource.push(flowHelper);
   else console.warn('ВНИМАНИЕ: native\\bin\\LumoFlow.exe не найден — ускорение NVIDIA для генерации кадров будет недоступно');
 
+  const padHelper = path.join(root, 'native', 'bin', 'LumoPad.exe');
+  if (fs.existsSync(padHelper)) extraResource.push(padHelper);
+  else console.warn('ВНИМАНИЕ: native\\bin\\LumoPad.exe не найден — управление мышью и клавиатурой будет недоступно');
+
   // ffmpeg для эфира и клипов
   try {
     const ff = require('ffmpeg-static');
