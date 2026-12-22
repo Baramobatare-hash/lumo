@@ -6,7 +6,7 @@
   const { Kbm, LAYERS } = window.LumoKbmCore;
   const NEUTRAL = '0 0 0 0 0 0 0';
   let pc = null; let inp = null; let ctl = null; let live = false; let ended = false;
-  let control = false; let ps5 = 'off'; let active = false; let padOn = false; let hintTimer = 0; let quietTimer = 0;
+  let control = false; let ps5 = 'off'; let wanted = false; let failed = false; let active = false; let padOn = false; let hintTimer = 0; let quietTimer = 0;
 
   const show = (id) => { for (const s of ['sNone', 'sHello', 'sCode', 'sEnd']) $('#' + s).hidden = s !== id; };
   const err = (t) => { $('#err').textContent = t || ''; };
@@ -112,13 +112,22 @@
     show('sEnd'); $('#endTitle').textContent = title; $('#endText').textContent = text; err('');
     if (pc) setTimeout(() => pc.close(), 150);
   }
+  /** Почему управления ещё нет */
+  function why() {
+    if (control) return '';
+    if (wanted) return ps5 === 'retry' ? 'Друг дал управление, но его Lumo не может подключиться к PS5. Пробует ещё раз…' : 'Друг дал управление. Lumo подключается к PS5…';
+    if (failed) return 'Управление не включилось: у друга нет связи с PS5. Причина написана у него в Lumo';
+    return 'Управление пока у друга. Попроси его нажать «Дать управление»';
+  }
   function onCtl(s) {
     let m; try { m = JSON.parse(s); } catch { return; }
     if (m.t === 'bye') { end('Друг завершил игру', 'Чтобы продолжить, попроси новое приглашение.'); return; }
     if (m.t !== 'state') return;
-    const was = control; control = !!m.control; ps5 = String(m.ps5);
+    const was = control; const before = why();
+    control = !!m.control; ps5 = String(m.ps5); wanted = !!m.wanted; failed = !!m.failed;
     if (control && !was) hint('Управление у тебя! Щёлкни по картинке или возьми геймпад');
-    if (!control && was) { free(); hint('Друг забрал управление', 4000); }
+    if (!control && was) free();
+    if (!control) { if (was && !wanted && !failed) hint('Друг забрал управление', 4000); else if (why() !== before) hint(why(), wanted ? 0 : 6000); }
     status();
   }
 
@@ -132,7 +141,7 @@
 
   async function grab() {
     if (!live || active || ended) return;
-    if (!control) { hint('Управление пока у друга. Попроси его нажать «Дать управление»', 4000); return; }
+    if (!control) { hint(why(), wanted ? 0 : 6000); return; }
     try { await $('#video').requestPointerLock({ unadjustedMovement: true }); } catch { try { await $('#video').requestPointerLock(); } catch { hint('Щёлкни по картинке ещё раз', 3000); return; } }
     // Во весь экран браузер отдаёт игре и служебные сочетания клавиш
     if (!document.fullscreenElement) $('#game').requestFullscreen().then(() => { if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(() => {}); }).catch(() => { /* можно и в окне */ });
@@ -193,7 +202,7 @@
   }
   let rtt = null;
   function status() {
-    const who = !control ? 'Ты смотришь' : active || padOn ? 'Ты играешь' : 'Управление у тебя';
+    const who = !control ? (wanted ? 'Подключение к PS5…' : 'Ты смотришь') : active || padOn ? 'Ты играешь' : 'Управление у тебя';
     $('#status').textContent = who + (rtt === null ? '' : ` · ${rtt} мс`);
     $('#btnPlay').disabled = !control;
   }

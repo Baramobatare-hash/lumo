@@ -65,8 +65,9 @@
   const $ = (q) => document.querySelector(q);
   const link = window.api.link;
   // phase: off → prep → wait (ждём код) → join → live
-  const G = { phase: 'off', pc: null, ctl: null, inp: null, control: false, wanted: false, lastIn: 0, neutral: true, ps5: 'off', own: null, timer: 0, tick: 0, seq: 0, video: null, vsend: null, asend: null, url: '', lost: 0 };
+  const G = { phase: 'off', pc: null, ctl: null, inp: null, control: false, wanted: false, lastIn: 0, neutral: true, ps5: 'off', own: null, timer: 0, tick: 0, seq: 0, video: null, vsend: null, asend: null, url: '', lost: 0, why: '' };
 
+  const STEP = { off: 'Подключаюсь к PS5…', connecting: 'Подключаюсь к PS5…', wake: 'Бужу PS5…', retry: 'Не получается подключиться к PS5, пробую ещё раз.' };
   const tell = (m) => { if (G.ctl && G.ctl.readyState === 'open') { try { G.ctl.send(JSON.stringify(m)); } catch { /* закрывается */ } } };
 
   function ui(text) {
@@ -76,14 +77,15 @@
     $('#guestLive').style.display = p === 'live' ? '' : 'none';
     $('#btnGuestStop').style.display = p === 'off' ? 'none' : '';
     $('#btnGuestStop').textContent = p === 'live' ? 'Отключить друга' : 'Отменить приглашение';
-    $('#btnGuestCtl').textContent = G.wanted ? 'Забрать управление' : 'Дать управление';
+    $('#btnGuestCtl').textContent = G.control ? 'Забрать управление' : G.wanted ? 'Отменить' : 'Дать управление';
+    $('#guestCtl').textContent = p !== 'live' ? '' : G.control ? 'Сейчас играет друг. F8 — забрать управление.' : G.wanted ? `${STEP[G.ps5] || 'Подключаюсь к PS5…'}${G.ps5 === 'retry' && G.why ? ` Причина: ${G.why}.` : ''} Друг сможет играть, когда PS5 подключится.` : G.why ? `Управление не включилось: ${G.why}` : 'Друг пока только смотрит.';
     $('#btnGuestCtl').classList.toggle('accent', !G.wanted);
     $('#btnGuestJoin').disabled = p === 'join';
     $('#guestUrl').value = G.url;
     const def = { off: '', prep: 'Готовлю приглашение…', wait: 'Жду код от друга. Не закрывай Lumo: приглашение действует, пока программа открыта.', join: 'Соединяюсь…', live: '' };
     if (text !== undefined) $('#guestState').textContent = text; else if (def[p]) $('#guestState').textContent = def[p];
     app.classList.toggle('guest-live', p === 'live');
-    $('#guestBadge').textContent = G.control ? 'Играет друг · F8 — забрать управление' : 'Друг смотрит';
+    $('#guestBadge').textContent = G.control ? 'Играет друг · F8 — забрать управление' : G.wanted ? 'Подключаюсь к PS5 для друга…' : 'Друг смотрит';
   }
 
   /* ---------- Картинка и звук ---------- */
@@ -215,7 +217,7 @@
   function live(seq) {
     if (seq !== G.seq) return;
     clearTimeout(G.timer);
-    G.phase = 'live'; G.wanted = false; G.control = false; G.url = '';
+    G.phase = 'live'; G.wanted = false; G.control = false; G.url = ''; G.why = '';
     ui('');
     sync();
     toast('Друг подключился и видит игру', 'ok');
@@ -236,7 +238,7 @@
   }
 
   /* ---------- Управление ---------- */
-  function sync() { tell({ t: 'state', control: G.control, ps5: G.ps5 }); }
+  function sync() { tell({ t: 'state', control: G.control, ps5: G.ps5, wanted: G.wanted, failed: !G.wanted && !!G.why }); }
   function release() { if (!G.neutral) { G.neutral = true; link.input(NEUTRAL); } }
   function onInput(s) {
     if (!G.control) return;
@@ -262,14 +264,15 @@
   }
   async function give() {
     if (G.phase !== 'live' || G.wanted) return;
-    G.wanted = true; ui();
-    if (!(await window.LumoKbmHost.connect())) { G.wanted = false; settle(); return; }
+    G.wanted = true; G.why = ''; ui(); sync();
+    if (!(await window.LumoKbmHost.connect())) { G.wanted = false; G.why = 'сначала привяжи PS5 в разделе «Мышь и клавиатура»'; settle(); return; }
+    if (!G.wanted) return;
     toast(G.ps5 === 'on' ? 'Управление у друга. F8 — забрать' : 'Подключаюсь к PS5…', 'info');
     settle();
   }
   function take(quiet) {
     if (!G.wanted) return false;
-    G.wanted = false; settle();
+    G.wanted = false; if (!quiet) G.why = ''; settle();
     if (!quiet) toast('Управление снова у тебя', 'ok');
     return true;
   }
@@ -277,6 +280,7 @@
     const was = G.ps5; G.ps5 = m.state;
     if (G.phase !== 'live') return;
     if (G.wanted) {
+      G.why = m.state === 'retry' || m.state === 'error' ? String(m.text || 'нет связи с PS5').slice(0, 200) : m.state === 'pin' ? 'PS5 просит пароль входа, введи его в разделе «Мышь и клавиатура» и дай управление ещё раз' : m.state === 'unpaired' ? 'сначала привяжи PS5 в разделе «Мышь и клавиатура»' : '';
       if (m.state === 'on' && was !== 'on') toast('PS5 подключена, управление у друга. F8 — забрать', 'ok');
       if (m.state === 'pin') { toast('PS5 просит пароль входа: введи его в настройках Lumo', 'warn'); take(true); }
       if (m.state === 'error' || m.state === 'unpaired') { toast(`Нет связи с PS5: ${m.text || ''}`, 'err'); take(true); }

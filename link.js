@@ -27,7 +27,15 @@ function store(c) {
 }
 
 /* ---------- Модуль ---------- */
-function set(state, text = '') { L.state = state; L.send({ state, text }); }
+/** Журнал связи с PS5 (link.log в папке настроек): только шаги и причины, без ключей и кодов */
+function note(s) {
+  try {
+    const f = path.join(app.getPath('userData'), 'link.log');
+    if (fs.existsSync(f) && fs.statSync(f).size > 200000) fs.renameSync(f, `${f}.old`);
+    fs.appendFileSync(f, `${new Date().toLocaleString('ru-RU')}  ${s}\n`);
+  } catch { /* журнал не важнее игры */ }
+}
+function set(state, text = '') { L.state = state; note(`${state}${text ? `: ${text}` : ''}`); L.send({ state, text }); }
 
 function start() {
   if (L.proc) return true;
@@ -83,7 +91,8 @@ function onLine(m) {
   if (w) { w.done(m); return; }
   if (kind === 'connected' && L.want) { L.tries = 0; set('on'); }
   else if (kind === 'pin') set('pin', m[1] === '1' ? 'Пароль не подошёл, попробуй ещё раз' : 'PS5 просит пароль пользователя');
-  else if (kind === 'quit' && L.want) retry(QUIT[Number(m[1])] || m[2]);
+  else if (kind === 'quit') note(`PS5 закрыла связь, код ${m[1]}${L.want ? '' : ' (мы сами отключились)'}`);
+  if (kind === 'quit' && L.want) retry(QUIT[Number(m[1])] || m[2]);
 }
 
 async function find() {
@@ -119,6 +128,7 @@ async function connect() {
     if (h && h.state !== 'standby') break;
     if (h) { if (i === 0) set('wake'); write(`wake ${h.ip} ${c.regist}`); await sleep(2500); if (stale()) return; }
   }
+  note(h ? `консоль найдена, состояние ${h.state}` : 'поиск не нашёл консоль, пробую прежний адрес');
   if (h && h.ip !== c.ip) { c.ip = h.ip; store(c); }
   write(`connect ${c.ip} ${c.regist} ${c.key}`);
 }
