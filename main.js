@@ -5,6 +5,7 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 const { setupStudio } = require('./outputs');
 const updater = require('./updater');
+const link = require('./link');
 
 const APP_NAME = 'Lumo';
 
@@ -351,54 +352,11 @@ ipcMain.on('flow:frame', (_e, m) => {
   } catch { /* модуль закрылся — сообщение придёт из 'exit' */ }
 });
 
-/* ---------- Мышь и клавиатура: LumoPad.exe (виртуальный геймпад через драйвер ViGEmBus) ---------- */
-const pad = { proc: null };
-const PAD_LINKS = {
-  driver: 'https://github.com/nefarius/ViGEmBus/releases/latest',
-  client: 'https://github.com/streetpea/chiaki-ng/releases/latest',
-};
-const sendPad = (m) => { if (win && !win.isDestroyed()) win.webContents.send('pad:msg', m); };
-
-function padStart(kind) {
-  const k = kind === 'x360' ? 'x360' : 'ds4';
-  if (!pad.proc) {
-    const exe = app.isPackaged ? path.join(process.resourcesPath, 'LumoPad.exe') : path.join(__dirname, 'native', 'bin', 'LumoPad.exe');
-    if (process.platform !== 'win32' || !fs.existsSync(exe)) return { ok: false, error: 'модуль LumoPad.exe не найден' };
-    const p = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    pad.proc = p;
-    let tail = '';
-    p.stdout.setEncoding('utf8');
-    p.stdout.on('data', (d) => {
-      const lines = (tail + d).split(/\r?\n/);
-      tail = lines.pop();
-      lines.filter(Boolean).forEach(sendPad);
-    });
-    p.stderr.on('data', (d) => console.error('[LumoPad]', String(d)));
-    const gone = (why) => { if (pad.proc !== p) return; pad.proc = null; sendPad('exit ' + why); };
-    p.on('exit', (code) => gone(`код ${code}`));
-    p.on('error', (e) => gone(e.message));
-    p.stdin.on('error', () => {});
-  }
-  pad.proc.stdin.write(`start ${k}\n`);
-  return { ok: true };
-}
-
-function padStop() {
-  const p = pad.proc;
-  pad.proc = null;
-  // Закрытый stdin — модуль сам отключает геймпад и выходит
-  if (p) { try { p.stdin.end(); } catch { /* ignore */ } setTimeout(() => { try { p.kill(); } catch { /* ignore */ } }, 1500).unref(); }
-}
-
-ipcMain.handle('pad:start', (_e, kind) => padStart(kind));
-ipcMain.handle('pad:stop', () => { padStop(); return { ok: true }; });
-ipcMain.handle('pad:open', (_e, what) => { if (PAD_LINKS[what]) shell.openExternal(PAD_LINKS[what]); });
-ipcMain.on('pad:state', (_e, s) => {
-  if (pad.proc && typeof s === 'string' && /^(-?\d{1,5} ){6}\d{1,5}$/.test(s)) pad.proc.stdin.write(`s ${s}\n`);
-});
+/* ---------- Мышь и клавиатура: связь с PS5 (LumoLink.exe) ---------- */
+link.setup((m) => { if (win && !win.isDestroyed()) win.webContents.send('link:msg', m); });
 
 app.on('will-quit', () => {
-  padStop();
+  link.shutdown();
   flowStop();
   if (audio.proc) {
     try { audio.proc.stdin.end(); } catch { /* ignore */ }

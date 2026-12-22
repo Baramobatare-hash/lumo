@@ -108,17 +108,21 @@
 
     <div class="group">
       <div class="group-title">Мышь и клавиатура</div>
-      <label class="switch"><input type="checkbox" id="chkKbm"><i></i><span>Играть мышью и клавиатурой<br><small>Lumo превращает их в виртуальный геймпад, а в PS5 нажатия передаёт клиент Remote Play (chiaki-ng), свёрнутый рядом. F8 — войти в игру и выйти.</small></span></label>
+      <label class="switch"><input type="checkbox" id="chkKbm"><i></i><span>Играть мышью и клавиатурой<br><small>Нажатия уходят в PS5 по домашней сети, картинка идёт с карты захвата. F8 — войти в игру и выйти.</small></span></label>
       <div id="kbmBox" style="display:none">
-        <p class="note" id="kbmState"></p>
-        <div class="row" style="margin:10px 0 14px">
-          <button class="btn small accent" id="btnKbmDriver" style="display:none">Скачать драйвер</button>
-          <button class="btn small" id="btnKbmClient">Скачать chiaki-ng</button>
+        <div id="kbmPair">
+          <p class="note">Привязка нужна один раз. На PS5: <b>Настройки → Система → Дистанционная игра</b>. Включи её и нажми <b>«Привязать устройство»</b>.</p>
+          <label class="field"><span>Твой ник в PSN</span><input type="text" id="kbmNick" autocomplete="off" spellcheck="false" maxlength="16"></label>
+          <label class="field"><span>Код с экрана PS5</span><input type="text" id="kbmCode" inputmode="numeric" autocomplete="off" maxlength="9" placeholder="8 цифр"></label>
+          <button class="btn accent" id="btnKbmPair">Привязать PS5</button>
+          <small class="hint" style="display:block;margin-top:8px">Пароль не нужен. По нику сайт psn.flipscreen.games выдаёт открытый номер аккаунта.</small>
         </div>
+        <p class="note" id="kbmState"></p>
+        <div class="row" id="kbmPinBox" style="display:none;margin-top:8px"><input type="password" id="kbmPin" inputmode="numeric" maxlength="8" placeholder="Пароль входа на PS5"><button class="btn small" id="btnKbmPin">Ввести</button></div>
+        <button class="btn small" id="btnKbmForget" style="margin:10px 0 14px">Отвязать PS5</button>
         <label class="field"><span>Чувствительность мыши: <b id="kbmSensVal"></b></span><input type="range" id="kbmSens" min="0.2" max="4" step="0.05"></label>
         <label class="field"><span>Мёртвая зона игры: <b id="kbmDeadVal"></b></span><input type="range" id="kbmDead" min="0" max="0.4" step="0.01"><small class="hint">Прицел не двигается от медленной мыши — прибавь. Дёргается от малейшего движения — убавь.</small></label>
         <label class="switch"><input type="checkbox" id="chkKbmInv"><i></i><span>Инвертировать по вертикали</span></label>
-        <label class="field"><span>Тип геймпада</span><select id="selKbmKind"><option value="ds4">DualShock 4 (с тачпадом)</option><option value="x360">Xbox 360 — если клиент не видит DualShock</option></select></label>
         <div class="field"><span>Раскладка — нажми на кнопку, чтобы сменить</span><div class="kbm-keys" id="kbmKeys"></div></div>
         <button class="btn small" id="btnKbmReset">Вернуть раскладку по умолчанию</button>
       </div>

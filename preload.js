@@ -48,12 +48,15 @@ contextBridge.exposeInMainWorld('api', {
     volume: (gain) => ipcRenderer.invoke('audio:volume', gain),
     onEvent: (cb) => ipcRenderer.on('audio:event', (_e, m) => cb(m)),
   },
-  pad: {
-    start: (kind) => ipcRenderer.invoke('pad:start', kind),
-    stop: () => ipcRenderer.invoke('pad:stop'),
-    state: (s) => ipcRenderer.send('pad:state', s),
-    open: (what) => ipcRenderer.invoke('pad:open', what),
-    onMsg: (cb) => ipcRenderer.on('pad:msg', (_e, m) => cb(m)),
+  link: {
+    info: () => ipcRenderer.invoke('link:info'),
+    pair: (o) => ipcRenderer.invoke('link:pair', o),
+    forget: () => ipcRenderer.invoke('link:forget'),
+    connect: () => ipcRenderer.invoke('link:connect'),
+    disconnect: () => ipcRenderer.invoke('link:disconnect'),
+    pin: (s) => ipcRenderer.invoke('link:pin', s),
+    input: (s) => ipcRenderer.send('link:input', s),
+    onMsg: (cb) => ipcRenderer.on('link:msg', (_e, m) => cb(m)),
   },
   flow: {
     start: () => ipcRenderer.invoke('flow:start'),

@@ -17,9 +17,12 @@ const flowHelper = path.join(root, 'native', 'bin', 'LumoFlow.exe');
   if (fs.existsSync(flowHelper)) extraResource.push(flowHelper);
   else console.warn('ВНИМАНИЕ: native\\bin\\LumoFlow.exe не найден — ускорение NVIDIA для генерации кадров будет недоступно');
 
-  const padHelper = path.join(root, 'native', 'bin', 'LumoPad.exe');
-  if (fs.existsSync(padHelper)) extraResource.push(padHelper);
-  else console.warn('ВНИМАНИЕ: native\\bin\\LumoPad.exe не найден — управление мышью и клавиатурой будет недоступно');
+  const linkHelper = path.join(root, 'native', 'bin', 'LumoLink.exe');
+  if (fs.existsSync(linkHelper)) {
+    // LumoLink — отдельная программа под AGPL-3.0, её лицензия едет рядом
+    fs.copyFileSync(path.join(root, 'native', 'LumoLink', 'COPYING'), path.join(root, 'native', 'bin', 'LumoLink-LICENSE.txt'));
+    extraResource.push(linkHelper, path.join(root, 'native', 'bin', 'LumoLink-LICENSE.txt'));
+  } else console.warn('ВНИМАНИЕ: native\\bin\\LumoLink.exe не найден — управление мышью и клавиатурой будет недоступно');
 
   // ffmpeg для эфира и клипов
   try {

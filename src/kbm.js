@@ -1,6 +1,6 @@
 'use strict';
 /* Управление PS5 мышью и клавиатурой.
-   Lumo превращает нажатия в виртуальный геймпад (LumoPad.exe), а в консоль их передаёт клиент Remote Play. */
+   Нажатия превращаются в состояние геймпада и уходят в консоль через LumoLink.exe (Remote Play). */
 (() => {
   const KEY = 'lumo-kbm-v1';
   const BIT = { cross: 0, circle: 1, square: 2, triangle: 3, l1: 4, r1: 5, l3: 6, r3: 7, share: 8, options: 9, ps: 10, touch: 11, up: 12, down: 13, left: 14, right: 15 };
@@ -66,48 +66,73 @@
 
   /* ---------- Захват и настройки ---------- */
   const $ = (q) => document.querySelector(q);
-  const app = $('#app'); const stage = $('#stage'); const pad = window.api.pad;
-  const kbm = new Kbm((s) => pad.state(s));
-  const cfg = { enabled: false, kind: 'ds4', ...load() };
+  const app = $('#app'); const stage = $('#stage'); const link = window.api.link;
+  const kbm = new Kbm((s) => link.input(s));
+  const cfg = { enabled: false, nick: '', ...load() };
   Object.assign(kbm.o, { sens: cfg.sens || 1, dead: cfg.dead ?? 0.18, invertY: !!cfg.invertY });
   Object.assign(kbm.o.bind, cfg.bind || {});
-  let ready = false; let active = false; let timer = 0; let listening = null;
+  let paired = false; let state = 'off'; let active = false; let timer = 0; let listening = null;
 
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } }
   function save() {
     const { sens, dead, invertY, bind } = kbm.o;
-    try { localStorage.setItem(KEY, JSON.stringify({ enabled: cfg.enabled, kind: cfg.kind, sens, dead, invertY, bind })); } catch { /* ignore */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ enabled: cfg.enabled, nick: cfg.nick, sens, dead, invertY, bind })); } catch { /* ignore */ }
   }
   const say = (t, k) => (window.toast ? window.toast(t, k) : console.log(t));
 
-  function setState(text, needDriver) {
-    $('#kbmState').textContent = text;
-    $('#btnKbmDriver').style.display = needDriver ? '' : 'none';
+  const TEXT = {
+    off: 'Нажми F8, чтобы играть.', connecting: 'Подключаюсь к PS5…', wake: 'Бужу PS5…', on: 'PS5 подключена. F8 — войти в игру и выйти.', unpaired: '',
+  };
+  function show_state(text) {
+    $('#kbmPair').style.display = paired ? 'none' : '';
+    $('#btnKbmForget').style.display = paired ? '' : 'none';
+    $('#kbmPinBox').style.display = state === 'pin' ? '' : 'none';
+    const t = state === 'retry' ? `Переподключаюсь: ${text}` : state === 'error' ? `Не получилось: ${text}. Нажми F8, чтобы попробовать снова.` : state === 'pin' ? text : TEXT[state] || text;
+    $('#kbmState').textContent = paired ? `${name}. ${t}` : text || '';
   }
+  let name = 'PS5';
 
   async function apply() {
     $('#chkKbm').checked = cfg.enabled;
     $('#kbmBox').style.display = cfg.enabled ? '' : 'none';
-    ready = false;
-    if (!cfg.enabled) { deactivate(); pad.stop(); return; }
-    setState('Подключаю виртуальный геймпад…');
-    const r = await pad.start(cfg.kind);
-    if (!r || !r.ok) setState((r && r.error) || 'не запустился');
+    if (!cfg.enabled) { deactivate(); link.disconnect(); return; }
+    const i = await link.info();
+    paired = !!(i && i.paired); if (i && i.name) name = i.name;
+    show_state();
   }
 
-  pad.onMsg((m) => {
-    if (m.startsWith('ready')) { ready = true; setState('Виртуальный геймпад подключён. F8 — захватить мышь и клавиатуру.'); }
-    else if (m.startsWith('error driver')) { ready = false; deactivate(); setState('Не хватает драйвера виртуального геймпада ViGEmBus. Установи его и включи переключатель снова.', true); }
-    else if (m.startsWith('error') || m.startsWith('exit')) { ready = false; deactivate(); setState('Виртуальный геймпад отключился: ' + m.replace(/^(error other|exit) ?/, '')); }
+  link.onMsg((m) => {
+    const was = state;
+    state = m.state;
+    if (m.state === 'unpaired') paired = false;
+    show_state(m.text);
+    if (!active) return;
+    if (m.state === 'on') say('PS5 подключена, можно играть', 'ok');
+    else if (m.state === 'retry' && was !== 'retry') say(`Связь с PS5 прервалась: ${m.text}. Переподключаюсь`, 'warn');
+    else if (m.state === 'error') { deactivate(); say(`Нет связи с PS5: ${m.text}`, 'err'); }
+    else if (m.state === 'pin') { deactivate(); app.classList.add('drawer-open'); $('#kbmPinBox').scrollIntoView({ block: 'center' }); $('#kbmPin').focus(); }
   });
+
+  async function pair() {
+    const b = $('#btnKbmPair');
+    cfg.nick = $('#kbmNick').value.trim(); save();
+    b.disabled = true; b.textContent = 'Привязываю…'; $('#kbmState').textContent = '';
+    const r = await link.pair({ nick: cfg.nick, pin: $('#kbmCode').value });
+    b.disabled = false; b.textContent = 'Привязать PS5';
+    if (r && r.ok) { paired = true; name = r.name || 'PS5'; state = 'off'; $('#kbmCode').value = ''; show_state(); say(`${name} привязана. Нажми F8, чтобы играть`, 'ok'); }
+    else $('#kbmState').textContent = (r && r.error) || 'Не получилось';
+  }
 
   async function activate() {
     if (active) return;
-    if (!cfg.enabled) { say('Включи «Мышь и клавиатура» в настройках', 'warn'); return; }
-    if (!ready) { say('Виртуальный геймпад не готов — подробности в настройках', 'warn'); return; }
+    if (!cfg.enabled || !paired) {
+      if (!cfg.enabled) { cfg.enabled = true; save(); await apply(); }
+      if (!paired) { app.classList.add('drawer-open'); $('#kbmPair').scrollIntoView({ block: 'center' }); $('#kbmNick').focus(); say('Сначала привяжи PS5 — это один раз', 'info'); return; }
+    }
     if (app.classList.contains('editing')) return;
     app.classList.remove('drawer-open', 'studio-open');
     if (document.activeElement) document.activeElement.blur();
+    if (state !== 'on') link.connect();
     try { await stage.requestPointerLock({ unadjustedMovement: true }); }
     catch { try { await stage.requestPointerLock(); } catch { say('Не удалось захватить мышь, щёлкни по картинке и нажми F8 ещё раз', 'warn'); } }
   }
@@ -128,7 +153,7 @@
     app.classList.add('kbm-on');
     clearInterval(timer);
     timer = setInterval(() => kbm.step(performance.now()), 4);
-    say('Управление игрой включено. F8 или Esc — выйти', 'ok');
+    say(state === 'on' ? 'Управление игрой включено. F8 или Esc — выйти' : 'Подключаюсь к PS5…', state === 'on' ? 'ok' : 'info');
   });
   window.addEventListener('blur', deactivate);
 
@@ -185,15 +210,16 @@
     $('#kbmSens').value = kbm.o.sens; $('#kbmSensVal').textContent = kbm.o.sens.toFixed(2);
     $('#kbmDead').value = kbm.o.dead; $('#kbmDeadVal').textContent = Math.round(kbm.o.dead * 100) + '%';
     for (const r of [$('#kbmSens'), $('#kbmDead')]) r.style.setProperty('--val', ((r.value - r.min) / (r.max - r.min)) * 100);
-    $('#chkKbmInv').checked = kbm.o.invertY; $('#selKbmKind').value = cfg.kind;
+    $('#chkKbmInv').checked = kbm.o.invertY; $('#kbmNick').value = cfg.nick || '';
   };
   $('#chkKbm').addEventListener('change', (e) => { cfg.enabled = e.target.checked; save(); apply(); });
-  $('#selKbmKind').addEventListener('change', (e) => { cfg.kind = e.target.value; save(); apply(); });
   $('#kbmSens').addEventListener('input', (e) => { kbm.o.sens = Number(e.target.value); save(); show(); });
   $('#kbmDead').addEventListener('input', (e) => { kbm.o.dead = Number(e.target.value); save(); show(); });
   $('#chkKbmInv').addEventListener('change', (e) => { kbm.o.invertY = e.target.checked; save(); });
-  $('#btnKbmDriver').addEventListener('click', () => pad.open('driver'));
-  $('#btnKbmClient').addEventListener('click', () => pad.open('client'));
+  $('#btnKbmPair').addEventListener('click', pair);
+  for (const q of ['#kbmNick', '#kbmCode']) $(q).addEventListener('keydown', (e) => { if (e.key === 'Enter') pair(); });
+  $('#btnKbmPin').addEventListener('click', () => { link.pin($('#kbmPin').value); $('#kbmPin').value = ''; });
+  $('#btnKbmForget').addEventListener('click', async () => { deactivate(); await link.forget(); paired = false; state = 'off'; show_state(); });
   $('#btnKbmReset').addEventListener('click', () => { for (const [a, , c] of ACTIONS) kbm.o.bind[a] = c; save(); drawKeys(); });
   show(); drawKeys(); apply();
   window.LumoKbm = kbm;

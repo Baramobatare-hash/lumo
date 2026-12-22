@@ -57,10 +57,9 @@ Step "Аудиомодуль LumoAudio.exe" {
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
         -p:DebugType=none -o $nativeOut
 }
-Step "Виртуальный геймпад LumoPad.exe" {
-    dotnet publish native/LumoPad/LumoPad.csproj -c Release -r win-x64 --self-contained true `
-        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
-        -p:DebugType=none -o $nativeOut
+Step "Связь с PS5 LumoLink.exe (Remote Play)" {
+    python -m pip install --quiet --disable-pip-version-check ziglang==0.17.1
+    python native/LumoLink/build.py "$nativeOut\LumoLink.exe"
 }
 
 Step "Модуль ускорения генерации кадров LumoFlow.exe (NVIDIA)" {
