@@ -1,6 +1,6 @@
 'use strict';
 // Связь с PS5 через LumoLink.exe (Remote Play в домашней сети): поиск, привязка, подключение, переподключение
-const { app, ipcMain, safeStorage } = require('electron');
+const { app, ipcMain, safeStorage, BrowserWindow, session } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -136,9 +136,78 @@ function shutdown() {
   if (p) { try { p.stdin.end(); } catch { /* ignore */ } }
 }
 
+/* ---------- Вход в PSN: номер аккаунта приходит от самой Sony ---------- */
+// Данные клиента Remote Play для Windows, ими же пользуется chiaki-ng
+const PSN = {
+  id: 'ba495a24-818c-472b-b12d-ff231c1b5745', secret: 'mvaiZkRsAsI1IBkY',
+  auth: 'https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/', back: 'https://remoteplay.dl.playstation.net/remoteplay/redirect',
+};
+const accFile = () => path.join(app.getPath('userData'), 'psn.json');
+function savedAccount() {
+  try { const id = JSON.parse(fs.readFileSync(accFile(), 'utf8')).id; return /^[A-Za-z0-9+/]{11}=$/.test(id) ? id : ''; } catch { return ''; }
+}
+/** Номер аккаунта для Remote Play: 8 байт, младшие вперёд, в base64 */
+function encodeId(userId) {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64LE(BigInt(userId));
+  return b.toString('base64');
+}
+
+/** Окно входа Sony. Пароль видит только страница Sony, cookies живут в памяти и стираются вместе с окном */
+function askCode(parent) {
+  return new Promise((resolve) => {
+    const ses = session.fromPartition(`psn-login-${Date.now()}`);
+    ses.setUserAgent(ses.getUserAgent().replace(/ (?:Electron|Lumo|lumo)\/\S+/g, ''));
+    const w = new BrowserWindow({ width: 520, height: 760, parent, modal: !!parent, autoHideMenuBar: true, title: 'Вход в PSN', backgroundColor: '#ffffff', webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    let out = { cancelled: true };
+    const check = (e, url) => {
+      if (!url.startsWith(PSN.back)) return;
+      if (e && e.preventDefault) e.preventDefault();
+      const code = new URL(url).searchParams.get('code');
+      out = code ? { code } : { error: 'Sony не подтвердила вход. Попробуй ещё раз' };
+      setImmediate(() => { if (!w.isDestroyed()) w.close(); });
+    };
+    w.webContents.on('will-redirect', check);
+    w.webContents.on('will-navigate', check);
+    w.webContents.on('did-fail-load', (_e, num, _text, url, main) => {
+      if (!main || num === -3 || url.startsWith(PSN.back)) return; // -3: переход отменили мы сами
+      out = { error: 'Страница входа Sony не открылась. Проверь интернет или включи VPN на время входа' };
+      if (!w.isDestroyed()) w.close();
+    });
+    w.webContents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, parent: w } }));
+    w.on('closed', () => { ses.clearStorageData().catch(() => {}); resolve(out); });
+    const q = new URLSearchParams({
+      service_entity: 'urn:service-entity:psn', response_type: 'code', client_id: PSN.id, redirect_uri: PSN.back, scope: 'psn:clientapp',
+      request_locale: 'ru_RU', ui: 'pr', service_logo: 'ps', layout_type: 'popup', smcid: 'remoteplay', prompt: 'always', PlatformPrivacyWs1: 'minimal',
+    });
+    w.loadURL(`${PSN.auth}authorize?${q}`).catch(() => {});
+  });
+}
+
+async function login(parent) {
+  const r = await askCode(parent);
+  if (!r.code) return { ok: false, error: r.error || '' };
+  try {
+    const headers = { Authorization: `Basic ${Buffer.from(`${PSN.id}:${PSN.secret}`).toString('base64')}` };
+    const t = await fetch(`${PSN.auth}token`, {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(20000),
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: r.code, redirect_uri: PSN.back }).toString(),
+    }).then((x) => x.json());
+    if (!t.access_token) return { ok: false, error: 'Sony не подтвердила вход. Попробуй ещё раз' };
+    const u = await fetch(`${PSN.auth}token/${encodeURIComponent(t.access_token)}`, { headers, signal: AbortSignal.timeout(20000) }).then((x) => x.json());
+    if (!/^\d{1,20}$/.test(String(u.user_id || ''))) return { ok: false, error: 'Sony не сообщила номер аккаунта' };
+    // Сохраняем только номер: ключ доступа к аккаунту больше не нужен
+    fs.writeFileSync(accFile(), JSON.stringify({ id: encodeId(u.user_id) }));
+    return { ok: true };
+  } catch { return { ok: false, error: 'Sony не ответила. Проверь интернет или включи VPN на время входа' }; }
+}
+
 /* ---------- Привязка ---------- */
 async function accountId(nick) {
   const s = String(nick || '').trim();
+  const saved = savedAccount();
+  if (saved) return { id: saved };
+  if (!s) return { error: 'Сначала войди в PSN — кнопка выше' };
   if (/^[A-Za-z0-9+/]{11}=$/.test(s)) return { id: s }; // уже готовый номер
   if (!/^[A-Za-z][A-Za-z0-9_-]{2,15}$/.test(s)) return { error: 'Проверь ник PSN: 3–16 латинских букв, цифр, «-» или «_»' };
   try {
@@ -146,7 +215,7 @@ async function accountId(nick) {
     const j = await r.json();
     if (j && /^[A-Za-z0-9+/]{11}=$/.test(j.encoded_id || '')) return { id: j.encoded_id };
     return { error: 'Такой ник не найден. Проверь написание и что профиль PSN не скрыт' };
-  } catch { return { error: 'Не удалось узнать номер аккаунта по нику. Проверь интернет или попробуй с VPN' }; }
+  } catch { return { error: 'Сайт, который ищет номер по нику, не работает. Нажми «Войти в PSN»' }; }
 }
 
 async function pair({ nick, pin } = {}) {
@@ -173,12 +242,13 @@ async function pair({ nick, pin } = {}) {
 
 function setup(send) {
   L.send = send;
-  ipcMain.handle('link:info', () => { const c = load(); return { paired: !!c, name: c ? c.name : '', state: L.state }; });
+  ipcMain.handle('link:info', () => { const c = load(); return { paired: !!c, name: c ? c.name : '', state: L.state, account: !!savedAccount() }; });
+  ipcMain.handle('link:login', (e) => login(BrowserWindow.fromWebContents(e.sender)));
   ipcMain.handle('link:pair', (_e, o) => pair(o));
-  ipcMain.handle('link:forget', () => { disconnect(); try { fs.unlinkSync(file()); } catch { /* нет файла */ } });
+  ipcMain.handle('link:forget', () => { disconnect(); for (const f of [file(), accFile()]) try { fs.unlinkSync(f); } catch { /* нет файла */ } });
   ipcMain.handle('link:connect', () => { if (!L.want) { L.want = true; L.tries = 0; connect(); } });
   ipcMain.handle('link:disconnect', () => disconnect());
   ipcMain.handle('link:pin', (_e, s) => { if (/^\d{4,8}$/.test(s)) { write(`pin ${s}`); set('connecting'); } });
   ipcMain.on('link:input', (_e, s) => { if (L.state === 'on' && typeof s === 'string' && /^(-?\d{1,5} ){6}\d{1,5}$/.test(s)) write(`s ${s}`); });
 }
-module.exports = { setup, shutdown };
+module.exports = { setup, shutdown, encodeId };

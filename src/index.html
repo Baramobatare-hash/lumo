@@ -112,10 +112,14 @@
       <div id="kbmBox" style="display:none">
         <div id="kbmPair">
           <p class="note">Привязка нужна один раз. На PS5: <b>Настройки → Система → Дистанционная игра</b>. Включи её и нажми <b>«Привязать устройство»</b>.</p>
-          <label class="field"><span>Твой ник в PSN</span><input type="text" id="kbmNick" autocomplete="off" spellcheck="false" maxlength="16"></label>
-          <label class="field"><span>Код с экрана PS5</span><input type="text" id="kbmCode" inputmode="numeric" autocomplete="off" maxlength="9" placeholder="8 цифр"></label>
-          <button class="btn accent" id="btnKbmPair">Привязать PS5</button>
-          <small class="hint" style="display:block;margin-top:8px">Пароль не нужен. По нику сайт psn.flipscreen.games выдаёт открытый номер аккаунта.</small>
+          <button class="btn" id="btnKbmLogin" style="margin-bottom:8px">1. Войти в PSN</button>
+          <small class="hint" id="kbmAcc" style="display:block;margin-bottom:12px">Откроется страница Sony. Пароль вводится на ней, Lumo его не видит и сохраняет только номер аккаунта.</small>
+          <label class="field"><span>2. Код с экрана PS5</span><input type="text" id="kbmCode" inputmode="numeric" autocomplete="off" maxlength="9" placeholder="8 цифр"></label>
+          <button class="btn accent" id="btnKbmPair">3. Привязать PS5</button>
+          <details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Не получается войти? По нику</summary>
+            <label class="field" style="margin-top:8px"><span>Ник в PSN или номер аккаунта в base64</span><input type="text" id="kbmNick" autocomplete="off" spellcheck="false" maxlength="16"></label>
+            <small class="hint" style="display:block">Номер по нику выдаёт сторонний сайт psn.flipscreen.games, он работает не всегда.</small>
+          </details>
         </div>
         <p class="note" id="kbmState"></p>
         <div class="row" id="kbmPinBox" style="display:none;margin-top:8px"><input type="password" id="kbmPin" inputmode="numeric" maxlength="8" placeholder="Пароль входа на PS5"><button class="btn small" id="btnKbmPin">Ввести</button></div>

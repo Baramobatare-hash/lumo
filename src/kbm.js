@@ -71,7 +71,7 @@
   const cfg = { enabled: false, nick: '', ...load() };
   Object.assign(kbm.o, { sens: cfg.sens || 1, dead: cfg.dead ?? 0.18, invertY: !!cfg.invertY });
   Object.assign(kbm.o.bind, cfg.bind || {});
-  let paired = false; let state = 'off'; let active = false; let timer = 0; let listening = null;
+  let paired = false; let account = false; let state = 'off'; let active = false; let timer = 0; let listening = null;
 
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } }
   function save() {
@@ -85,6 +85,9 @@
   };
   function show_state(text) {
     $('#kbmPair').style.display = paired ? 'none' : '';
+    $('#btnKbmLogin').textContent = account ? '1. Аккаунт PSN получен ✓' : '1. Войти в PSN';
+    $('#btnKbmLogin').classList.toggle('accent', !account);
+    $('#btnKbmPair').classList.toggle('accent', account);
     $('#btnKbmForget').style.display = paired ? '' : 'none';
     $('#kbmPinBox').style.display = state === 'pin' ? '' : 'none';
     const t = state === 'retry' ? `Переподключаюсь: ${text}` : state === 'error' ? `Не получилось: ${text}. Нажми F8, чтобы попробовать снова.` : state === 'pin' ? text : TEXT[state] || text;
@@ -97,7 +100,7 @@
     $('#kbmBox').style.display = cfg.enabled ? '' : 'none';
     if (!cfg.enabled) { deactivate(); link.disconnect(); return; }
     const i = await link.info();
-    paired = !!(i && i.paired); if (i && i.name) name = i.name;
+    paired = !!(i && i.paired); account = !!(i && i.account); if (i && i.name) name = i.name;
     show_state();
   }
 
@@ -113,12 +116,21 @@
     else if (m.state === 'pin') { deactivate(); app.classList.add('drawer-open'); $('#kbmPinBox').scrollIntoView({ block: 'center' }); $('#kbmPin').focus(); }
   });
 
+  async function login() {
+    const b = $('#btnKbmLogin');
+    b.disabled = true; $('#kbmState').textContent = '';
+    const r = await link.login();
+    b.disabled = false;
+    if (r && r.ok) { account = true; show_state('Аккаунт получен. Введи код с экрана PS5'); $('#kbmCode').focus(); }
+    else show_state((r && r.error) || '');
+  }
+
   async function pair() {
     const b = $('#btnKbmPair');
     cfg.nick = $('#kbmNick').value.trim(); save();
     b.disabled = true; b.textContent = 'Привязываю…'; $('#kbmState').textContent = '';
     const r = await link.pair({ nick: cfg.nick, pin: $('#kbmCode').value });
-    b.disabled = false; b.textContent = 'Привязать PS5';
+    b.disabled = false; b.textContent = '3. Привязать PS5';
     if (r && r.ok) { paired = true; name = r.name || 'PS5'; state = 'off'; $('#kbmCode').value = ''; show_state(); say(`${name} привязана. Нажми F8, чтобы играть`, 'ok'); }
     else $('#kbmState').textContent = (r && r.error) || 'Не получилось';
   }
@@ -127,7 +139,7 @@
     if (active) return;
     if (!cfg.enabled || !paired) {
       if (!cfg.enabled) { cfg.enabled = true; save(); await apply(); }
-      if (!paired) { app.classList.add('drawer-open'); $('#kbmPair').scrollIntoView({ block: 'center' }); $('#kbmNick').focus(); say('Сначала привяжи PS5 — это один раз', 'info'); return; }
+      if (!paired) { app.classList.add('drawer-open'); $('#kbmPair').scrollIntoView({ block: 'center' }); $(account ? '#kbmCode' : '#btnKbmLogin').focus(); say('Сначала привяжи PS5 — это один раз', 'info'); return; }
     }
     if (app.classList.contains('editing')) return;
     app.classList.remove('drawer-open', 'studio-open');
@@ -217,9 +229,10 @@
   $('#kbmDead').addEventListener('input', (e) => { kbm.o.dead = Number(e.target.value); save(); show(); });
   $('#chkKbmInv').addEventListener('change', (e) => { kbm.o.invertY = e.target.checked; save(); });
   $('#btnKbmPair').addEventListener('click', pair);
+  $('#btnKbmLogin').addEventListener('click', login);
   for (const q of ['#kbmNick', '#kbmCode']) $(q).addEventListener('keydown', (e) => { if (e.key === 'Enter') pair(); });
   $('#btnKbmPin').addEventListener('click', () => { link.pin($('#kbmPin').value); $('#kbmPin').value = ''; });
-  $('#btnKbmForget').addEventListener('click', async () => { deactivate(); await link.forget(); paired = false; state = 'off'; show_state(); });
+  $('#btnKbmForget').addEventListener('click', async () => { deactivate(); await link.forget(); paired = false; account = false; state = 'off'; show_state(); });
   $('#btnKbmReset').addEventListener('click', () => { for (const [a, , c] of ACTIONS) kbm.o.bind[a] = c; save(); drawKeys(); });
   show(); drawKeys(); apply();
   window.LumoKbm = kbm;

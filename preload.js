@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   link: {
     info: () => ipcRenderer.invoke('link:info'),
+    login: () => ipcRenderer.invoke('link:login'),
     pair: (o) => ipcRenderer.invoke('link:pair', o),
     forget: () => ipcRenderer.invoke('link:forget'),
     connect: () => ipcRenderer.invoke('link:connect'),
