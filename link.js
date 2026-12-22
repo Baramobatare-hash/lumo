@@ -4,6 +4,7 @@ const { app, ipcMain, safeStorage, BrowserWindow, session } = require('electron'
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 
 const L = { proc: null, wait: [], hosts: [], want: false, state: 'off', timer: 0, tries: 0, send: () => {}, run: 0 };
 const file = () => path.join(app.getPath('userData'), 'ps5.json');
@@ -34,6 +35,8 @@ function start() {
   if (process.platform !== 'win32' || !fs.existsSync(exe)) return false;
   const p = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   L.proc = p;
+  // Нажатия не должны ждать, пока игра или эфир занимают процессор
+  try { os.setPriority(p.pid, os.constants.priority.PRIORITY_HIGH); } catch { /* не критично */ }
   let tail = '';
   p.stdout.setEncoding('utf8');
   p.stdout.on('data', (d) => {

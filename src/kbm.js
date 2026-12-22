@@ -4,17 +4,40 @@
 (() => {
   const KEY = 'lumo-kbm-v1';
   const BIT = { cross: 0, circle: 1, square: 2, triangle: 3, l1: 4, r1: 5, l3: 6, r3: 7, share: 8, options: 9, ps: 10, touch: 11, up: 12, down: 13, left: 14, right: 15 };
-  // [действие, подпись, клавиша по умолчанию]
-  const ACTIONS = [
-    ['fwd', 'Вперёд', 'KeyW'], ['back', 'Назад', 'KeyS'], ['stl', 'Влево', 'KeyA'], ['str', 'Вправо', 'KeyD'], ['walk', 'Шагом (держать)', 'AltLeft'],
-    ['r2', 'R2 — огонь', 'Mouse0'], ['l2', 'L2 — прицел', 'Mouse2'], ['r3', 'R3', 'Mouse1'], ['l3', 'L3', 'ControlLeft'],
-    ['cross', '✕', 'ShiftLeft'], ['square', '□', 'Space'], ['circle', '○', 'KeyR'], ['triangle', '△', 'KeyF'],
-    ['l1', 'L1', 'Tab'], ['r1', 'R1', 'KeyQ'],
-    ['up', 'Крестовина ↑', 'ArrowUp'], ['down', 'Крестовина ↓', 'ArrowDown'], ['left', 'Крестовина ←', 'WheelUp'], ['right', 'Крестовина →', 'WheelDown'],
-    ['touch', 'Тачпад', 'KeyV'], ['options', 'Options (меню)', 'Enter'], ['share', 'Create', 'Backspace'], ['ps', 'Кнопка PS', 'Home'],
+  // Две раскладки: пешком и за рулём. [код, подпись, клавиша по умолчанию, что жмёт на геймпаде]
+  // «cross+l1» — несколько кнопок сразу, «aim:up» — только пока держишь прицел, ly+ / ly- / lx+ / lx- — левый стик
+  const FOOT = [
+    ['fwd', 'Вперёд', 'KeyW', 'ly+'], ['back', 'Назад', 'KeyS', 'ly-'], ['stl', 'Влево', 'KeyA', 'lx-'], ['str', 'Вправо', 'KeyD', 'lx+'],
+    ['run', 'Бег (L3)', 'ShiftLeft', 'l3'], ['walk', 'Шагом (держать)', 'AltLeft', 'walk'],
+    ['jump', 'Прыжок (✕)', 'Space', 'cross'], ['crouch', 'Присесть (○)', 'ControlLeft', 'circle'],
+    ['fire', 'Огонь (R2)', 'Mouse0', 'r2'], ['aim', 'Прицел (L2)', 'Mouse2', 'l2'],
+    ['cover', 'Укрытие (R1)', 'KeyQ', 'r1'], ['melee', 'Удар (□)', 'KeyR', 'square'],
+    ['enter', 'Сесть в машину (△)', 'KeyF', 'triangle'], ['use', 'Действие (△)', 'KeyE', 'triangle'],
+    ['gear', 'Снаряжение (L1)', 'Tab', 'l1'], ['look', 'Назад / зум (R3)', 'KeyC', 'r3'], ['zoom', 'Назад / зум (R3)', 'Mouse1', 'r3'],
+    ['zin', 'Прицел ближе', 'WheelUp', 'aim:up'], ['zout', 'Прицел дальше', 'WheelDown', 'aim:down'],
+    ['phone', 'Телефон (↑)', 'ArrowUp', 'up'], ['down', 'Навигация (↓)', 'ArrowDown', 'down'], ['radar', 'Мини-карта (↓)', 'KeyZ', 'down'],
+    ['left', 'Радио (←)', 'ArrowLeft', 'left'], ['right', 'Партнёр (→)', 'ArrowRight', 'right'], ['boom', 'Подрыв (→)', 'KeyG', 'right'],
+    ['focus', 'Фокус (L3+R3)', 'CapsLock', 'l3+r3'], ['map', 'Карта (тачпад)', 'KeyM', 'touch'],
+    ['pause', 'Пауза (Options)', 'KeyP', 'options'], ['ok', 'Выбрать (✕)', 'Enter', 'cross'], ['esc', 'Отмена (○)', 'Backspace', 'circle'],
+    ['share', 'Create', 'Insert', 'share'], ['ps', 'Кнопка PS', 'Home', 'ps'], ['mode', 'За руль', 'KeyT', 'mode'],
   ];
+  const DRIVE = [
+    ['fwd', 'Газ (R2)', 'KeyW', 'r2'], ['back', 'Тормоз (L2)', 'KeyS', 'l2'], ['stl', 'Влево', 'KeyA', 'lx-'], ['str', 'Вправо', 'KeyD', 'lx+'],
+    ['hand', 'Ручник (✕)', 'Space', 'cross'], ['fire', 'Огонь (R1)', 'Mouse0', 'r1'], ['gun', 'Оружие (L1)', 'Mouse2', 'l1'], ['gear', 'Выбор оружия (L1)', 'Tab', 'l1'],
+    ['exit', 'Выйти (△)', 'KeyF', 'triangle'], ['horn', 'Гудок / нитро (L3)', 'KeyE', 'l3'],
+    ['light', 'Фары (○)', 'KeyH', 'circle'], ['duck', 'Пригнуться (○)', 'KeyX', 'circle'], ['melee', 'Удар (□)', 'KeyR', 'square'],
+    ['look', 'Назад (R3)', 'KeyC', 'r3'], ['radio', 'Радио, меню (←)', 'KeyQ', 'left'],
+    ['leanf', 'Наклон вперёд', 'ShiftLeft', 'ly+'], ['leanb', 'Наклон назад', 'ControlLeft', 'ly-'],
+    ['phone', 'Телефон (↑)', 'ArrowUp', 'up'], ['down', 'Навигация (↓)', 'ArrowDown', 'down'], ['radar', 'Мини-карта (↓)', 'KeyZ', 'down'],
+    ['left', 'Поворотник ←', 'ArrowLeft', 'left'], ['right', 'Поворотник →', 'ArrowRight', 'right'],
+    ['focus', 'Фокус (L3+R3)', 'CapsLock', 'l3+r3'], ['map', 'Карта (тачпад)', 'KeyM', 'touch'],
+    ['pause', 'Пауза (Options)', 'KeyP', 'options'], ['ok', 'Выбрать (✕)', 'Enter', 'cross'], ['esc', 'Отмена (○)', 'Backspace', 'circle'],
+    ['share', 'Create', 'Insert', 'share'], ['ps', 'Кнопка PS', 'Home', 'ps'], ['mode', 'Пешком', 'KeyT', 'mode'],
+  ];
+  const LAYERS = { foot: FOOT, drive: DRIVE };
+  const defaults = (l) => Object.fromEntries(LAYERS[l].map((a) => [a[0], a[2]]));
   const NAMES = { Mouse0: 'ЛКМ', Mouse1: 'СКМ', Mouse2: 'ПКМ', Mouse3: 'Мышь 4', Mouse4: 'Мышь 5', WheelUp: 'Колесо ↑', WheelDown: 'Колесо ↓', Space: 'Пробел',
-    ShiftLeft: 'Shift', ShiftRight: 'Shift пр.', ControlLeft: 'Ctrl', ControlRight: 'Ctrl пр.', AltLeft: 'Alt', AltRight: 'Alt пр.', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
+    ShiftLeft: 'Shift', ShiftRight: 'Shift пр.', ControlLeft: 'Ctrl', ControlRight: 'Ctrl пр.', AltLeft: 'Alt', AltRight: 'Alt пр.', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', CapsLock: 'Caps', Backspace: 'Backsp.' };
   const keyName = (c) => (c ? NAMES[c] || c.replace(/^(Key|Digit)/, '').replace('Numpad', 'Num ') : '—');
 
   /** Скорость мыши (пикс/мс) → отклонение стика. Мёртвую зону игры перепрыгиваем, дальше растём почти линейно */
@@ -29,27 +52,46 @@
   class Kbm {
     constructor(send) {
       this.send = send;
-      this.o = { sens: 1, dead: 0.18, invertY: false, bind: Object.fromEntries(ACTIONS.map((a) => [a[0], a[2]])) };
+      this.o = { sens: 1, dead: 0.18, invertY: false, bind: { foot: defaults('foot'), drive: defaults('drive') } };
+      this.layer = 'foot'; this.leaving = false; this.onLayer = () => {};
       this.clear();
     }
-    clear() { this.keys = new Set(); this.pulse = new Map(); this.dx = 0; this.dy = 0; this.vx = 0; this.vy = 0; this.moved = false; this.movedAt = 0; this.t = 0; this.last = ''; this.sentAt = 0; }
-    down(c) { this.keys.add(c); }
-    up(c) { this.keys.delete(c); }
+    clear() { this.keys = new Set(); this.hit = new Map(); this.pulse = new Map(); this.dx = 0; this.dy = 0; this.vx = 0; this.vy = 0; this.moved = false; this.movedAt = 0; this.t = 0; this.last = ''; this.sentAt = 0; }
+    setLayer(l) { this.leaving = false; if (l !== this.layer) { this.layer = l; this.onLayer(l); } }
+    down(c) {
+      const b = this.o.bind[this.layer];
+      if (c === b.mode) { this.setLayer(this.layer === 'foot' ? 'drive' : 'foot'); return; }
+      this.keys.add(c); this.hit.set(c, 0);
+      if (this.layer === 'drive' && c === b.exit) this.leaving = true;
+    }
+    up(c) {
+      // Очень короткое нажатие всё равно должно дойти до консоли
+      if (this.hit.get(c) === 0) this.pulse.set(c, this.t + 40);
+      this.hit.delete(c); this.keys.delete(c);
+      if (this.leaving && c === this.o.bind.drive.exit) this.setLayer('foot'); // вышел из машины — дальше пешком
+    }
     move(x, y) { this.dx += x; this.dy += y; this.moved = true; }
     wheel(d, now) { this.pulse.set(d < 0 ? 'WheelUp' : 'WheelDown', now + 90); }
-    on(a, now) { const c = this.o.bind[a]; return !!c && (this.keys.has(c) || (this.pulse.get(c) || 0) > now); }
+    held(c, now) { return !!c && (this.keys.has(c) || (this.pulse.get(c) || 0) > now); }
 
     /** Один шаг: собираем состояние геймпада и отправляем, если изменилось (или раз в 100 мс — «я жив») */
     step(now) {
       const dt = this.t ? Math.min(50, Math.max(1, now - this.t)) : 4;
       this.t = now;
-      // Мышь шлёт события рывками — сглаживаем ~14 мс, полный останов — без хвоста
-      const k = 1 - Math.exp(-dt / 14);
+      // Скорость мыши сглаживаем совсем чуть-чуть (~6 мс), полный останов — без хвоста
+      const k = 1 - Math.exp(-dt / 6);
       this.vx += (this.dx / dt - this.vx) * k; this.vy += (this.dy / dt - this.vy) * k;
       this.dx = 0; this.dy = 0;
       if (this.moved) { this.movedAt = now; this.moved = false; } else if (now - this.movedAt > 40) { this.vx = 0; this.vy = 0; }
-      const on = (a) => this.on(a, now);
-      let lx = on('str') - on('stl'); let ly = on('fwd') - on('back');
+      for (const c of this.keys) this.hit.set(c, 1);
+      const bind = this.o.bind[this.layer]; const out = new Set(); const aimed = [];
+      for (const [a, , , what] of LAYERS[this.layer]) {
+        if (!this.held(bind[a], now)) continue;
+        if (what.startsWith('aim:')) aimed.push(what.slice(4)); else for (const w of what.split('+').length > 1 && !/^l[xy]\+$/.test(what) ? what.split('+') : [what]) out.add(w);
+      }
+      if (out.has('l2')) aimed.forEach((w) => out.add(w));
+      const on = (w) => out.has(w);
+      let lx = on('lx+') - on('lx-'); let ly = on('ly+') - on('ly-');
       const n = Math.hypot(lx, ly) || 1; const w = on('walk') ? 0.5 : 1;
       lx = (lx / n) * w; ly = (ly / n) * w;
       const [rx, ry] = stick(this.vx, this.vy * (this.o.invertY ? 1 : -1), this.o);
@@ -62,7 +104,7 @@
     release() { this.clear(); this.send('0 0 0 0 0 0 0'); }
   }
 
-  if (typeof document === 'undefined' || !window.api) { window.LumoKbmCore = { Kbm, stick, ACTIONS }; return; }
+  if (typeof document === 'undefined' || !window.api) { window.LumoKbmCore = { Kbm, stick, LAYERS }; return; }
 
   /* ---------- Захват и настройки ---------- */
   const $ = (q) => document.querySelector(q);
@@ -70,13 +112,14 @@
   const kbm = new Kbm((s) => link.input(s));
   const cfg = { enabled: false, nick: '', ...load() };
   Object.assign(kbm.o, { sens: cfg.sens || 1, dead: cfg.dead ?? 0.18, invertY: !!cfg.invertY });
-  Object.assign(kbm.o.bind, cfg.bind || {});
+  // keys2: раскладка с версии 1.6.2, прежняя (bind) к ней не подходит
+  for (const l of Object.keys(LAYERS)) for (const a of Object.keys(kbm.o.bind[l])) if (typeof ((cfg.keys2 || {})[l] || {})[a] === 'string') kbm.o.bind[l][a] = cfg.keys2[l][a];
   let paired = false; let account = false; let state = 'off'; let active = false; let timer = 0; let listening = null;
 
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } }
   function save() {
     const { sens, dead, invertY, bind } = kbm.o;
-    try { localStorage.setItem(KEY, JSON.stringify({ enabled: cfg.enabled, nick: cfg.nick, sens, dead, invertY, bind })); } catch { /* ignore */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ enabled: cfg.enabled, nick: cfg.nick, sens, dead, invertY, keys2: bind })); } catch { /* ignore */ }
   }
   const say = (t, k) => (window.toast ? window.toast(t, k) : console.log(t));
 
@@ -149,6 +192,11 @@
     catch { try { await stage.requestPointerLock(); } catch { say('Не удалось захватить мышь, щёлкни по картинке и нажми F8 ещё раз', 'warn'); } }
   }
 
+  kbm.onLayer = (l) => {
+    app.classList.toggle('kbm-drive', l === 'drive');
+    if (active) say(l === 'drive' ? `За рулём: ${keyName(kbm.o.bind.drive.fwd)} — газ, ${keyName(kbm.o.bind.drive.back)} — тормоз` : 'Пешком', 'info');
+  };
+
   function deactivate() {
     if (document.pointerLockElement) document.exitPointerLock();
     if (!active) return;
@@ -162,6 +210,7 @@
     if (document.pointerLockElement !== stage) { if (active) { deactivate(); say('Мышь и клавиатура свободны. F8 — вернуться в игру', 'info'); } return; }
     active = true;
     kbm.clear();
+    kbm.setLayer('foot');
     app.classList.add('kbm-on');
     clearInterval(timer);
     timer = setInterval(() => kbm.step(performance.now()), 4);
@@ -170,6 +219,7 @@
   window.addEventListener('blur', deactivate);
 
   // Перехватываем раньше горячих клавиш Lumo: в игре S — это «назад», а не скриншот
+  const now = () => kbm.step(performance.now()); // нажатие уходит сразу, не дожидаясь таймера
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   window.addEventListener('keydown', (e) => {
     if (listening) { stop(e); if (e.code !== 'Escape' && e.code !== 'F8') bind(e.code); else bind(null); return; }
@@ -178,25 +228,37 @@
     // F9 — клип, F11 — полный экран: работают и во время игры
     if (e.code === 'F9' || e.code === 'F11' || e.code === 'Escape') return;
     stop(e);
-    if (!e.repeat) kbm.down(e.code);
+    if (!e.repeat) { kbm.down(e.code); now(); }
   }, true);
-  window.addEventListener('keyup', (e) => { if (active) { kbm.up(e.code); if (e.code !== 'F9' && e.code !== 'F11') stop(e); } }, true);
-  window.addEventListener('mousedown', (e) => { if (listening) { stop(e); bind('Mouse' + e.button); } else if (active) { stop(e); kbm.down('Mouse' + e.button); } }, true);
-  window.addEventListener('mouseup', (e) => { if (active) { stop(e); kbm.up('Mouse' + e.button); } }, true);
-  window.addEventListener('mousemove', (e) => { if (active) { e.stopImmediatePropagation(); kbm.move(e.movementX, e.movementY); } }, true);
+  window.addEventListener('keyup', (e) => { if (active) { kbm.up(e.code); now(); if (e.code !== 'F9' && e.code !== 'F11') stop(e); } }, true);
+  window.addEventListener('mousedown', (e) => { if (listening) { stop(e); bind('Mouse' + e.button); } else if (active) { stop(e); kbm.down('Mouse' + e.button); now(); } }, true);
+  window.addEventListener('mouseup', (e) => { if (active) { stop(e); kbm.up('Mouse' + e.button); now(); } }, true);
+  // Обычные события мыши браузер копит до следующего кадра (до 10 мс), сырые приходят сразу.
+  // Обычными только сверяемся: если сырые чего-то не досчитали, добавляем разницу
+  let rx = 0; let ry = 0;
+  window.addEventListener('pointerrawupdate', (e) => { if (active) { rx += e.movementX; ry += e.movementY; kbm.move(e.movementX, e.movementY); } }, true);
+  window.addEventListener('mousemove', (e) => {
+    if (!active) { rx = 0; ry = 0; return; }
+    e.stopImmediatePropagation();
+    const x = e.movementX - rx; const y = e.movementY - ry;
+    rx = 0; ry = 0;
+    if (x || y) kbm.move(x, y);
+  }, true);
   window.addEventListener('wheel', (e) => { if (listening) { stop(e); bind(e.deltaY < 0 ? 'WheelUp' : 'WheelDown'); } else if (active) { stop(e); kbm.wheel(e.deltaY, performance.now()); } }, { capture: true, passive: false });
   let justBound = false;
   for (const t of ['click', 'dblclick', 'contextmenu', 'auxclick']) window.addEventListener(t, (e) => { if (active || justBound) { stop(e); justBound = false; } }, true);
 
   /* ---------- Раскладка ---------- */
+  let tab = 'foot';
   function drawKeys() {
     const box = $('#kbmKeys');
     box.textContent = '';
-    for (const [a, label] of ACTIONS) {
+    for (const b of document.querySelectorAll('#segKbm button')) b.classList.toggle('on', b.dataset.l === tab);
+    for (const [a, label] of LAYERS[tab]) {
       const row = document.createElement('div');
       const b = document.createElement('button');
       b.className = 'btn small';
-      b.textContent = listening === a ? 'Нажми…' : keyName(kbm.o.bind[a]);
+      b.textContent = listening === a ? 'Нажми…' : keyName(kbm.o.bind[tab][a]);
       b.addEventListener('click', () => { listening = a; drawKeys(); });
       const s = document.createElement('span');
       s.textContent = label;
@@ -205,18 +267,19 @@
     }
   }
   function bind(code) {
-    const a = listening;
+    const a = listening; const m = kbm.o.bind[tab];
     listening = null;
     if (code) {
       // Одна клавиша — одно действие: у прежнего владельца забираем
-      for (const k of Object.keys(kbm.o.bind)) if (kbm.o.bind[k] === code) kbm.o.bind[k] = '';
-      kbm.o.bind[a] = code;
+      for (const k of Object.keys(m)) if (m[k] === code) m[k] = '';
+      m[a] = code;
       justBound = code.startsWith('Mouse');
       setTimeout(() => { justBound = false; }, 300);
       save();
     }
     drawKeys();
   }
+  for (const b of document.querySelectorAll('#segKbm button')) b.addEventListener('click', () => { tab = b.dataset.l; listening = null; drawKeys(); });
 
   const show = () => {
     $('#kbmSens').value = kbm.o.sens; $('#kbmSensVal').textContent = kbm.o.sens.toFixed(2);
@@ -233,7 +296,7 @@
   for (const q of ['#kbmNick', '#kbmCode']) $(q).addEventListener('keydown', (e) => { if (e.key === 'Enter') pair(); });
   $('#btnKbmPin').addEventListener('click', () => { link.pin($('#kbmPin').value); $('#kbmPin').value = ''; });
   $('#btnKbmForget').addEventListener('click', async () => { deactivate(); await link.forget(); paired = false; account = false; state = 'off'; show_state(); });
-  $('#btnKbmReset').addEventListener('click', () => { for (const [a, , c] of ACTIONS) kbm.o.bind[a] = c; save(); drawKeys(); });
+  $('#btnKbmReset').addEventListener('click', () => { kbm.o.bind[tab] = defaults(tab); save(); drawKeys(); });
   show(); drawKeys(); apply();
   window.LumoKbm = kbm;
 })();

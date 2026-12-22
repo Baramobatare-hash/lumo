@@ -439,7 +439,8 @@ void main() {
   vec2 uv = gl_FragCoord.xy / uSize;
   uv.y = 1.0 - uv.y;
   if (uMode == 1) { o = vec4(texture(uPrev, uv).rgb, 1.0); return; }
-  float t = uT;
+  float t = uT;             // больше 1 — продолжаем движение за последний настоящий кадр
+  float tm = min(t, 1.0);
   vec2 px = 1.0 / uSize;
   vec3 p0 = texture(uPrev, uv).rgb;
   vec3 p1 = texture(uCur, uv).rgb;
@@ -457,7 +458,7 @@ void main() {
     F = mix(F, Fi, k); B = mix(B, Bi, k);
   }
   if (length(p0 - p1) < 0.03 && (length(F) < 1.5 || hudAt(uv, F, uPrev, uCur, px))) {
-    o = vec4(mix(p0, p1, t), 1.0);
+    o = vec4(mix(p0, p1, tm), 1.0);
     return;
   }
   // Три гипотезы, откуда взять пиксель: формула Super SloMo (оба направления), только прямое,
@@ -485,7 +486,7 @@ void main() {
     for (int k = 0; k < 5; k++) e += length(texture(uPrev, uv + offs[k] * px).rgb - texture(uCur, uv + offs[k] * px).rgb);
     e /= 5.0;
     float w = exp(-(e + uStill) * uSharpW) + 1e-6;
-    acc += mix(p0, p1, t) * w; wsum += w;
+    acc += mix(p0, p1, tm) * w; wsum += w;
   }
   for (int i = 0; i < 7; i++) {
     if (i >= uHyps) break;
@@ -501,7 +502,7 @@ void main() {
     vec3 c;
     if (okA && okB) {
       // Видимость: кусок, который в одном из кадров закрыт (край персонажа), берём из того кадра, где он виден
-      float wa = (1.0 - t) * (texture(uVis, ua).x + 0.02);
+      float wa = (1.0 - tm) * (texture(uVis, ua).x + 0.02);
       float wb = t * (texture(uVis, ub).y + 0.02);
       c = (a * wa + b * wb) / (wa + wb);
       // Участки всё равно не совпали — плавно уходим к более надёжной стороне
@@ -562,6 +563,7 @@ class FrameGen {
     this.modeTimer = 0;
     this.stats = { gpuMs: 0, outFps: 0, srcFps: 0, capFps: 0 };
     this.fallback = 0.10;
+    this.lead = 0;         // на какую долю интервала показ опережает обычный (режим «быстрый отклик»)
     this.still = -0.05;    // небольшое преимущество варианту «на месте»: интерфейс не «едет», меньше рывков на текстурах
     this.border = 32;      // ширина полосы у краёв кадра (px), где движение берём из глубины кадра
     this.hyps = 3;
@@ -1499,15 +1501,16 @@ class FrameGen {
     const S = this.sets;
     const P = this.period();
     const hwOn = this.hwActive() && this.hw.state === 'on';
-    const t = (now - this.tNew - (hwOn ? this.hw.delay : 0)) / P;
+    let t = (now - this.tNew - (hwOn ? this.hw.delay : 0)) / P;
     try {
       if (t < 0 && this.old && this.old.ok && !this.flowReady) {
         // Движение новой пары ещё считается — доигрываем конец прошлой
-        const o = 1 + t;
-        if (o > 0.08 && o < 0.98 && o > this.old.t) { this.output(S[this.old.a], S[this.old.b], o, false); return; }
+        const o = 1 + t + this.lead;
+        if (o > 0.08 && (o < 0.98 || this.lead) && o > this.old.t + 0.04) { this.output(S[this.old.a], S[this.old.b], o, false); return; }
       }
+      if (this.lead) t = Math.min(t + this.lead, 1 + this.lead);
       // Каждый кадр экрана показывает картинку ровно для своего момента времени, включая настоящий кадр (t≈0)
-      if (t >= 0.98 || Math.max(t, 0) - this.lastT < 0.04) return;
+      if (t >= (this.lead ? 1.001 + this.lead : 0.98) || Math.max(t, 0) - this.lastT < 0.04) return;
       if (!this.flowOk) {
         // Смена сцены: дорисовывать нечего, показываем ближайший настоящий кадр
         this.output(t < 0.5 ? S[this.prevI] : S[this.curI], null, 0, true);
@@ -1515,7 +1518,8 @@ class FrameGen {
         return;
       }
       // Ответ NVIDIA ещё не пришёл — до середины интервала ждём его, показывая настоящий кадр
-      if (t < 0.08 || !this.ensureFlow(t < 0.5)) {
+      if (t < 0.08 || !this.ensureFlow(this.lead ? t - this.lead < 0.02 : t < 0.5)) {
+        if (this.lead) return; // показ уже ушёл вперёд — назад не отматываем
         if (this.lastT !== 0) { this.output(S[this.prevI], null, 0, true); this.lastT = 0; this.old = null; }
         return;
       }
@@ -1588,7 +1592,7 @@ class FrameGen {
   }
 
   delayMs() {
-    return Math.round(this.period() + (this.hwActive() && this.hw.state === 'on' ? 10 : 0));
+    return Math.round(this.period() * (1 - this.lead) + (this.hwActive() && this.hw.state === 'on' ? 10 : 0));
   }
 
   setMode(m, now) {

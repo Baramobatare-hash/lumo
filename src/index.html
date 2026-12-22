@@ -23,6 +23,7 @@
     <canvas id="ovl" width="1920" height="1080"></canvas>
     <div id="editLayer"></div>
     <div class="edit-bar" id="editBar">Перетаскивай источники мышкой, тяни за уголок — меняется размер <button class="btn small accent" id="btnEditDone">Готово</button></div>
+    <div class="kbm-badge">За рулём</div>
     <div class="flash" id="flash"></div>
 
     <section class="empty">
@@ -103,6 +104,7 @@
         </div>
       </div>
       <label class="switch"><input type="checkbox" id="chkFG"><i></i><span>Генерация кадров (30 → 60 fps)<br><small>Для игр с 30 fps: дорисовывает промежуточные кадры. Картинка отстаёт ещё на ~33 мс. Если игра уже идёт в 60 fps, ничего не меняет. Клавиша G.</small></span></label>
+      <label class="switch"><input type="checkbox" id="chkFGFast"><i></i><span>Быстрый отклик<br><small>Генерация кадров добавляет примерно на 16 мс меньше задержки. На резких остановках камеры картинка может чуть проскочить вперёд.</small></span></label>
       <label class="switch"><input type="checkbox" id="chkFGNv"><i></i><span>Ускорение NVIDIA для генерации кадров<br><small>Движение между кадрами считает отдельный блок видеокарты NVIDIA (RTX 20 и новее): меньше «плывущей» картинки на узорах и текстурах. На других видеокартах Lumo сам считает по-старому.</small></span></label>
     </div>
 
@@ -127,7 +129,8 @@
         <label class="field"><span>Чувствительность мыши: <b id="kbmSensVal"></b></span><input type="range" id="kbmSens" min="0.2" max="4" step="0.05"></label>
         <label class="field"><span>Мёртвая зона игры: <b id="kbmDeadVal"></b></span><input type="range" id="kbmDead" min="0" max="0.4" step="0.01"><small class="hint">Прицел не двигается от медленной мыши — прибавь. Дёргается от малейшего движения — убавь.</small></label>
         <label class="switch"><input type="checkbox" id="chkKbmInv"><i></i><span>Инвертировать по вертикали</span></label>
-        <div class="field"><span>Раскладка — нажми на кнопку, чтобы сменить</span><div class="kbm-keys" id="kbmKeys"></div></div>
+        <div class="field"><span>Раскладка — нажми на кнопку, чтобы сменить</span><div class="seg" id="segKbm" style="margin-bottom:10px"><button data-l="foot">Пешком</button><button data-l="drive">За рулём</button></div><div class="kbm-keys" id="kbmKeys"></div></div>
+        <p class="note">Сел в машину — нажми <b>T</b>: W станет газом, S — тормозом. Когда выходишь кнопкой <b>F</b>, раскладка возвращается сама.</p>
         <button class="btn small" id="btnKbmReset">Вернуть раскладку по умолчанию</button>
       </div>
     </div>

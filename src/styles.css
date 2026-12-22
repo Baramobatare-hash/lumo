@@ -362,3 +362,5 @@ input[type=text]:focus, input[type=password]:focus, input[type=number]:focus, in
 #kbmBox .note { margin: 0 0 12px; }
 #kbmState:empty { display: none; }
 #kbmPinBox input { flex: 1; min-width: 0; }
+.kbm-badge { display: none; position: absolute; right: 16px; bottom: 14px; z-index: 6; padding: 4px 10px; border-radius: 8px; font-size: 12px; color: #fff; background: rgba(10, 12, 20, .55); pointer-events: none; }
+.kbm-on.kbm-drive .kbm-badge { display: block; }
