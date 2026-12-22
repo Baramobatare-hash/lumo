@@ -104,7 +104,30 @@
     release() { this.clear(); this.send('0 0 0 0 0 0 0'); }
   }
 
-  if (typeof document === 'undefined' || !window.api) { window.LumoKbmCore = { Kbm, stick, LAYERS }; return; }
+  /* Подсказки поверх игры: столбик у правого края, только главное. F1 — показать или скрыть.
+     auto — появляются на 10 секунд при входе и смене раскладки, on — всегда, off — только по F1 */
+  const TIPS = {
+    foot: [['run', 'бег'], ['jump', 'прыжок'], ['crouch', 'присесть'], ['cover', 'укрытие'], ['melee', 'удар'], ['use', 'действие'], ['enter', 'сесть в машину'], ['gear', 'снаряжение'], ['look', 'назад'], ['phone', 'телефон'], ['map', 'карта'], ['pause', 'пауза'], ['mode', 'я за рулём']],
+    drive: [['fwd', 'газ'], ['back', 'тормоз'], ['hand', 'ручник'], ['nitro', 'нитро'], ['horn', 'гудок'], ['light', 'фары'], ['fire', 'огонь'], ['radio', 'радио, меню'], ['look', 'назад'], ['map', 'карта'], ['pause', 'пауза'], ['exit', 'выйти'], ['mode', 'я пешком']],
+  };
+  class Tips {
+    constructor(box, kbm, mode) { this.box = box; this.kbm = kbm; this.mode = mode; this.timer = 0; this.shown = false; box.classList.add('tips'); }
+    draw() {
+      this.box.textContent = '';
+      const row = (key, text) => { const d = document.createElement('div'); const s = document.createElement('span'); s.textContent = text; const k = document.createElement('kbd'); k.textContent = key; d.append(s, k); this.box.append(d); };
+      const b = this.kbm.o.bind[this.kbm.layer];
+      for (const [a, text] of TIPS[this.kbm.layer]) if (b[a]) row(keyName(b[a]), text);
+      row('F1', 'подсказки');
+    }
+    show(ms) { clearTimeout(this.timer); this.draw(); this.shown = true; this.box.classList.add('on'); if (ms) this.timer = setTimeout(() => this.hide(), ms); }
+    hide() { clearTimeout(this.timer); this.shown = false; this.box.classList.remove('on'); }
+    /** Вошли в игру или сменили раскладку */
+    enter() { if (this.mode === 'on') this.show(0); else if (this.mode === 'auto') this.show(10000); else this.hide(); }
+    toggle() { if (this.shown) this.hide(); else this.show(this.mode === 'on' ? 0 : 10000); }
+    layer() { if (this.mode === 'on' && !this.shown) return; if (this.mode === 'off') { if (this.shown) this.draw(); return; } this.enter(); }
+  }
+
+  if (typeof document === 'undefined' || !window.api) { window.LumoKbmCore = { Kbm, stick, LAYERS, Tips, TIPS }; return; }
 
   /* ---------- Захват и настройки ---------- */
   const $ = (q) => document.querySelector(q);
@@ -121,12 +144,13 @@
     if (d.leanf === 'ShiftLeft') d.leanf = Object.values(d).includes('Numpad8') ? '' : 'Numpad8';
     if (Object.keys(d).some((a) => a !== 'nitro' && d[a] === 'ShiftLeft')) d.nitro = ''; // Shift занят своим действием
   }
+  const tips = new Tips($('#kbmTips'), kbm, ['auto', 'on', 'off'].includes(cfg.tips) ? cfg.tips : 'auto');
   let paired = false; let account = false; let state = 'off'; let active = false; let timer = 0; let listening = null;
 
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } }
   function save() {
     const { sens, dead, invertY, bind } = kbm.o;
-    try { localStorage.setItem(KEY, JSON.stringify({ enabled: cfg.enabled, nick: cfg.nick, sens, dead, invertY, keys2: bind })); } catch { /* ignore */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ enabled: cfg.enabled, nick: cfg.nick, sens, dead, invertY, keys2: bind, tips: tips.mode })); } catch { /* ignore */ }
   }
   const say = (t, k) => (window.toast ? window.toast(t, k) : console.log(t));
 
@@ -163,7 +187,7 @@
     if (m.state === 'on') say('PS5 подключена, можно играть', 'ok');
     else if (m.state === 'retry' && was !== 'retry') say(`Связь с PS5 прервалась: ${m.text}. Переподключаюсь`, 'warn');
     else if (m.state === 'error') { deactivate(); say(`Нет связи с PS5: ${m.text}`, 'err'); }
-    else if (m.state === 'pin') { deactivate(); app.classList.add('drawer-open'); $('#kbmPinBox').scrollIntoView({ block: 'center' }); $('#kbmPin').focus(); }
+    else if (m.state === 'pin') { deactivate(); app.classList.add('drawer-open'); window.LumoTabs.reveal($('#kbmPinBox')); $('#kbmPin').focus(); }
   });
 
   async function login() {
@@ -189,7 +213,7 @@
   window.LumoKbmHost = {
     async connect() {
       if (!cfg.enabled) { cfg.enabled = true; save(); await apply(); }
-      if (!paired) { app.classList.add('drawer-open'); $('#kbmPair').scrollIntoView({ block: 'center' }); say('Сначала привяжи PS5 — это один раз', 'info'); return false; }
+      if (!paired) { app.classList.add('drawer-open'); window.LumoTabs.reveal($('#kbmPair')); say('Сначала привяжи PS5 — это один раз', 'info'); return false; }
       deactivate();
       if (state !== 'on') link.connect();
       return true;
@@ -201,7 +225,7 @@
     if (window.LumoGuest && window.LumoGuest.busy) window.LumoGuest.take(true); // F8 — забрать управление у друга
     if (!cfg.enabled || !paired) {
       if (!cfg.enabled) { cfg.enabled = true; save(); await apply(); }
-      if (!paired) { app.classList.add('drawer-open'); $('#kbmPair').scrollIntoView({ block: 'center' }); $(account ? '#kbmCode' : '#btnKbmLogin').focus(); say('Сначала привяжи PS5 — это один раз', 'info'); return; }
+      if (!paired) { app.classList.add('drawer-open'); window.LumoTabs.reveal($('#kbmPair')); $(account ? '#kbmCode' : '#btnKbmLogin').focus(); say('Сначала привяжи PS5 — это один раз', 'info'); return; }
     }
     if (app.classList.contains('editing')) return;
     app.classList.remove('drawer-open', 'studio-open');
@@ -213,6 +237,7 @@
 
   kbm.onLayer = (l) => {
     app.classList.toggle('kbm-drive', l === 'drive');
+    if (active) tips.layer();
     if (active) say(l === 'drive' ? `За рулём: ${keyName(kbm.o.bind.drive.fwd)} — газ, ${keyName(kbm.o.bind.drive.back)} — тормоз` : 'Пешком', 'info');
   };
 
@@ -222,6 +247,7 @@
     active = false;
     clearInterval(timer);
     kbm.release();
+    tips.hide();
     app.classList.remove('kbm-on');
   }
 
@@ -231,6 +257,7 @@
     kbm.clear();
     kbm.setLayer('foot');
     app.classList.add('kbm-on');
+    tips.enter();
     clearInterval(timer);
     timer = setInterval(() => kbm.step(performance.now()), 4);
     say(state === 'on' ? 'Управление игрой включено. F8 или Esc — выйти' : 'Подключаюсь к PS5…', state === 'on' ? 'ok' : 'info');
@@ -241,12 +268,13 @@
   const now = () => kbm.step(performance.now()); // нажатие уходит сразу, не дожидаясь таймера
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   window.addEventListener('keydown', (e) => {
-    if (listening) { stop(e); if (e.code !== 'Escape' && e.code !== 'F8') bind(e.code); else bind(null); return; }
+    if (listening) { stop(e); if (!['Escape', 'F8', 'F1'].includes(e.code)) bind(e.code); else bind(null); return; }
     if (e.code === 'F8') { stop(e); if (!e.repeat) { if (active) deactivate(); else activate(); } return; }
     if (!active) return;
     // F9 — клип, F11 — полный экран: работают и во время игры
     if (e.code === 'F9' || e.code === 'F11' || e.code === 'Escape') return;
     stop(e);
+    if (e.code === 'F1') { if (!e.repeat) tips.toggle(); return; }
     if (!e.repeat) { kbm.down(e.code); now(); }
   }, true);
   window.addEventListener('keyup', (e) => { if (active) { kbm.up(e.code); now(); if (e.code !== 'F9' && e.code !== 'F11') stop(e); } }, true);
@@ -300,7 +328,10 @@
   }
   for (const b of document.querySelectorAll('#segKbm button')) b.addEventListener('click', () => { tab = b.dataset.l; listening = null; drawKeys(); });
 
+  for (const b of document.querySelectorAll('#segTips button')) b.addEventListener('click', () => { tips.mode = b.dataset.t; save(); show(); });
+
   const show = () => {
+    for (const b of document.querySelectorAll('#segTips button')) b.classList.toggle('on', b.dataset.t === tips.mode);
     $('#kbmSens').value = kbm.o.sens; $('#kbmSensVal').textContent = kbm.o.sens.toFixed(2);
     $('#kbmDead').value = kbm.o.dead; $('#kbmDeadVal').textContent = Math.round(kbm.o.dead * 100) + '%';
     for (const r of [$('#kbmSens'), $('#kbmDead')]) r.style.setProperty('--val', ((r.value - r.min) / (r.max - r.min)) * 100);

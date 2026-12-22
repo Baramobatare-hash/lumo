@@ -6,6 +6,7 @@ const { spawn } = require('child_process');
 const { setupStudio } = require('./outputs');
 const updater = require('./updater');
 const link = require('./link');
+const relay = require('./relay');
 
 const APP_NAME = 'Lumo';
 
@@ -353,6 +354,7 @@ ipcMain.on('flow:frame', (_e, m) => {
 });
 
 /* ---------- Мышь и клавиатура: связь с PS5 (LumoLink.exe) ---------- */
+relay.setup();
 link.setup((m) => { if (win && !win.isDestroyed()) win.webContents.send('link:msg', m); });
 
 app.on('will-quit', () => {

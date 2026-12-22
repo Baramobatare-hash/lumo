@@ -48,6 +48,12 @@ contextBridge.exposeInMainWorld('api', {
     volume: (gain) => ipcRenderer.invoke('audio:volume', gain),
     onEvent: (cb) => ipcRenderer.on('audio:event', (_e, m) => cb(m)),
   },
+  relay: {
+    info: () => ipcRenderer.invoke('relay:info'),
+    save: (o) => ipcRenderer.invoke('relay:save', o),
+    clear: () => ipcRenderer.invoke('relay:clear'),
+    pass: () => ipcRenderer.invoke('relay:pass'),
+  },
   link: {
     info: () => ipcRenderer.invoke('link:info'),
     login: () => ipcRenderer.invoke('link:login'),

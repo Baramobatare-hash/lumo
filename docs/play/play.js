@@ -2,8 +2,9 @@
 /* Страница для друга: принимает картинку и звук из Lumo и отправляет нажатия. Файл kbm.js — копия src/kbm.js. */
 (() => {
   const ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+  const TURN = ['turn:turn.cloudflare.com:3478?transport=udp', 'turn:turn.cloudflare.com:3478?transport=tcp', 'turns:turn.cloudflare.com:443?transport=tcp'];
   const $ = (q) => document.querySelector(q);
-  const { Kbm, LAYERS } = window.LumoKbmCore;
+  const { Kbm, LAYERS, Tips } = window.LumoKbmCore;
   const NEUTRAL = '0 0 0 0 0 0 0';
   let pc = null; let inp = null; let ctl = null; let live = false; let ended = false;
   let control = false; let ps5 = 'off'; let wanted = false; let failed = false; let active = false; let padOn = false; let hintTimer = 0; let quietTimer = 0;
@@ -23,8 +24,9 @@
     return 'A1.' + btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
   async function readInvite() {
-    const m = /^#L1\.([A-Za-z0-9_-]{100,20000})$/.exec(location.hash);
+    const m = /^#L1\.([A-Za-z0-9_-]{100,20000})(?:\.([A-Za-z0-9_-]{10,2000}))?$/.exec(location.hash);
     if (!m) return null;
+    try { const [u, p] = JSON.parse(atob((m[2] || '').replace(/-/g, '+').replace(/_/g, '/'))); if (typeof u === 'string' && typeof p === 'string') relay = { urls: TURN, username: u, credential: p }; } catch { relay = null; }
     try {
       const b = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
       const s = new TextDecoder().decode(await pipe(Uint8Array.from(b, (c) => c.charCodeAt(0)), new DecompressionStream('deflate-raw')));
@@ -33,15 +35,15 @@
   }
   const gathered = () => new Promise((res) => {
     if (pc.iceGatheringState === 'complete') { res(); return; }
-    const t = setTimeout(res, 5000);
+    const t = setTimeout(res, 6000);
     pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
   });
 
-  let offer = null;
+  let offer = null; let relay = null;
   async function start() {
     $('#btnStart').disabled = true; err('');
     try {
-      pc = new RTCPeerConnection({ iceServers: ICE, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' });
+      pc = new RTCPeerConnection({ iceServers: relay ? [...ICE, relay] : ICE, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' });
       const media = new MediaStream();
       pc.ontrack = (e) => {
         // Не копим запас кадров: важнее быстрый отклик
@@ -137,7 +139,8 @@
   // В браузере Ctrl+W закрывает вкладку, поэтому Ctrl в раскладке не используем
   kbm.o.bind.foot.crouch = 'KeyX'; kbm.o.bind.drive.leanb = 'Numpad5'; kbm.o.bind.foot.ps = kbm.o.bind.drive.ps = kbm.o.bind.foot.share = kbm.o.bind.drive.share = '';
   try { kbm.o.sens = Number(localStorage.getItem('lumo-play-sens')) || 1; } catch { /* без памяти */ }
-  kbm.onLayer = (l) => { document.body.classList.toggle('drive', l === 'drive'); if (active) hint(l === 'drive' ? 'За рулём: W — газ, S — тормоз' : 'Пешком', 2000); };
+  const tips = new Tips($('#tips'), kbm, 'auto');
+  kbm.onLayer = (l) => { document.body.classList.toggle('drive', l === 'drive'); if (active) tips.layer(); if (active) hint(l === 'drive' ? 'За рулём: W — газ, S — тормоз' : 'Пешком', 2000); };
 
   async function grab() {
     if (!live || active || ended) return;
@@ -147,12 +150,12 @@
     if (!document.fullscreenElement) $('#game').requestFullscreen().then(() => { if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(() => {}); }).catch(() => { /* можно и в окне */ });
   }
   function free() { if (document.pointerLockElement) document.exitPointerLock(); drop(); }
-  function drop() { if (!active) return; active = false; kbm.clear(); send(NEUTRAL); document.body.classList.remove('playing'); wake(); status(); }
+  function drop() { if (!active) return; active = false; tips.hide(); kbm.clear(); send(NEUTRAL); document.body.classList.remove('playing'); wake(); status(); }
   document.addEventListener('pointerlockchange', () => {
     if (document.pointerLockElement !== $('#video')) { if (active) { drop(); if (!ended && control) hint('Мышь свободна. Щёлкни по картинке, чтобы играть', 4000); } return; }
     active = true; kbm.clear(); kbm.setLayer('foot');
-    document.body.classList.add('playing', 'quiet'); $('#keys').hidden = true;
-    hint('Играешь! F8 — освободить мышь, T — сел за руль', 4000); status();
+    document.body.classList.add('playing', 'quiet'); $('#keys').hidden = true; tips.enter();
+    hint('Играешь! F8 — освободить мышь, F1 — подсказки', 4000); status();
   });
   const step = () => kbm.step(performance.now());
   setInterval(() => { if (active) step(); pad(); }, 4);
@@ -160,7 +163,9 @@
   addEventListener('keydown', (e) => {
     if (e.code === 'F8') { stop(e); if (e.repeat) return; if (active) free(); else grab(); return; }
     if (!active || e.code === 'Escape' || e.code === 'F11') return;
-    stop(e); if (!e.repeat) { kbm.down(e.code); step(); }
+    stop(e);
+    if (e.code === 'F1') { if (!e.repeat) tips.toggle(); return; }
+    if (!e.repeat) { kbm.down(e.code); step(); }
   }, true);
   addEventListener('keyup', (e) => { if (active) { stop(e); kbm.up(e.code); step(); } }, true);
   addEventListener('mousedown', (e) => { if (active) { stop(e); kbm.down('Mouse' + e.button); step(); } }, true);

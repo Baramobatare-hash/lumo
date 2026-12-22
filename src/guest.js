@@ -1,11 +1,13 @@
 'use strict';
 /* Игра с другом. Друг открывает ссылку в браузере, видит картинку с карты захвата и слышит звук,
    а его нажатия (если хозяин разрешил) уходят в PS5 через LumoLink.
-   Соединение прямое (WebRTC, шифруется), своего сервера нет: приглашение — в ссылке, ответ друг присылает кодом. */
+   Соединение прямое (WebRTC, шифруется), своего сервера нет: приглашение — в ссылке, ответ друг присылает кодом.
+   Если напрямую нельзя, видео идёт через посредника Cloudflare (relay.js), когда хозяин его включил. */
 (() => {
   const PAGE = 'https://baramobatare-hash.github.io/lumo/play/';
   const ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
-  const GATHER_MS = 5000;
+  const TURN = ['turn:turn.cloudflare.com:3478?transport=udp', 'turn:turn.cloudflare.com:3478?transport=tcp', 'turns:turn.cloudflare.com:443?transport=tcp'];
+  const GATHER_MS = 6000;
   const SILENCE_MS = 400;          // друг пропал с нажатой кнопкой — отпускаем её
   const DENY = (1 << 8) | (1 << 10); // Create и кнопка PS: меню консоли другу недоступно
   const NEUTRAL = '0 0 0 0 0 0 0';
@@ -65,7 +67,7 @@
   const $ = (q) => document.querySelector(q);
   const link = window.api.link;
   // phase: off → prep → wait (ждём код) → join → live
-  const G = { phase: 'off', pc: null, ctl: null, inp: null, control: false, wanted: false, lastIn: 0, neutral: true, ps5: 'off', own: null, timer: 0, tick: 0, seq: 0, video: null, vsend: null, asend: null, url: '', lost: 0, why: '' };
+  const G = { phase: 'off', pc: null, ctl: null, inp: null, control: false, wanted: false, lastIn: 0, neutral: true, ps5: 'off', own: null, timer: 0, tick: 0, seq: 0, video: null, vsend: null, asend: null, url: '', lost: 0, why: '', relay: false };
 
   const STEP = { off: 'Подключаюсь к PS5…', connecting: 'Подключаюсь к PS5…', wake: 'Бужу PS5…', retry: 'Не получается подключиться к PS5, пробую ещё раз.' };
   const tell = (m) => { if (G.ctl && G.ctl.readyState === 'open') { try { G.ctl.send(JSON.stringify(m)); } catch { /* закрывается */ } } };
@@ -141,7 +143,11 @@
     const seq = ++G.seq;
     G.phase = 'prep'; G.url = ''; ui();
     try {
-      const pc = new RTCPeerConnection({ iceServers: ICE, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' });
+      const r = await window.api.relay.pass();
+      if (seq !== G.seq) return;
+      G.relay = !!r.ok;
+      if (!r.ok && !r.none) toast(`Посредник не включился: ${r.error}. Пробую напрямую`, 'warn');
+      const pc = new RTCPeerConnection({ iceServers: r.ok ? [...ICE, { urls: TURN, username: r.user, credential: r.pass }] : ICE, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' });
       G.pc = pc;
       G.inp = pc.createDataChannel('i', { ordered: false, maxRetransmits: 0 });
       G.ctl = pc.createDataChannel('c');
@@ -166,7 +172,7 @@
       if (seq !== G.seq) return;
       const code = await pack('L', pc.localDescription.sdp);
       if (seq !== G.seq) return;
-      G.url = `${PAGE}#${code}`;
+      G.url = `${PAGE}#${code}${r.ok ? `.${btoa(JSON.stringify([r.user, r.pass])).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}` : ''}`;
       G.phase = 'wait'; ui();
       refreshTracks(true);
       G.tick = setInterval(() => refreshTracks(false), 1000);
@@ -202,7 +208,8 @@
   }
   function fail() {
     stop();
-    ui('Напрямую соединиться не вышло: так бывает из-за VPN или мобильного интернета. Выключите VPN у себя и у друга и создай новое приглашение.');
+    ui(G.relay ? 'Соединиться не вышло даже через посредника. Выключите VPN у себя и у друга и создай новое приглашение.' : 'Напрямую соединиться не вышло: провайдеры часто это не дают. Включи посредника ниже и создай новое приглашение.');
+    if (!G.relay) $('#relayBox').open = true;
     toast('Не удалось соединиться с другом', 'err');
   }
   function onState(seq) {
@@ -226,15 +233,18 @@
   async function stats() {
     const pc = G.pc;
     if (!pc || G.phase !== 'live') return;
-    let rtt = null; let out = null;
+    let rtt = null; let out = null; let pair = null; const cand = new Map();
     (await pc.getStats()).forEach((r) => {
+      if (r.type === 'local-candidate' || r.type === 'remote-candidate') cand.set(r.id, r.candidateType);
+      if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r;
       if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded' && r.currentRoundTripTime != null) rtt = r.currentRoundTripTime * 1000;
       if (r.type === 'outbound-rtp' && r.kind === 'video') out = r;
     });
     if (G.phase !== 'live' || !out || pc.connectionState !== 'connected') return;
     const now = performance.now(); const p = G.prev; G.prev = { b: out.bytesSent, t: now };
+    const via = pair && (cand.get(pair.localCandidateId) === 'relay' || cand.get(pair.remoteCandidateId) === 'relay') ? 'через посредника' : 'напрямую';
     const mbit = p ? ((out.bytesSent - p.b) * 8) / (now - p.t) / 1000 : 0;
-    $('#guestState').textContent = `${out.frameHeight || '—'}p, ${Math.round(out.framesPerSecond || 0)} fps · ${mbit.toFixed(1)} Мбит/с · до друга и обратно ${rtt === null ? '—' : Math.round(rtt)} мс`;
+    $('#guestState').textContent = `${out.frameHeight || '—'}p, ${Math.round(out.framesPerSecond || 0)} fps · ${mbit.toFixed(1)} Мбит/с · до друга и обратно ${rtt === null ? '—' : Math.round(rtt)} мс · ${via}`;
   }
 
   /* ---------- Управление ---------- */
@@ -265,7 +275,7 @@
   async function give() {
     if (G.phase !== 'live' || G.wanted) return;
     G.wanted = true; G.why = ''; ui(); sync();
-    if (!(await window.LumoKbmHost.connect())) { G.wanted = false; G.why = 'сначала привяжи PS5 в разделе «Мышь и клавиатура»'; settle(); return; }
+    if (!(await window.LumoKbmHost.connect())) { G.wanted = false; G.why = 'сначала привяжи PS5 в разделе «Управление»'; settle(); return; }
     if (!G.wanted) return;
     toast(G.ps5 === 'on' ? 'Управление у друга. F8 — забрать' : 'Подключаюсь к PS5…', 'info');
     settle();
@@ -280,7 +290,7 @@
     const was = G.ps5; G.ps5 = m.state;
     if (G.phase !== 'live') return;
     if (G.wanted) {
-      G.why = m.state === 'retry' || m.state === 'error' ? String(m.text || 'нет связи с PS5').slice(0, 200) : m.state === 'pin' ? 'PS5 просит пароль входа, введи его в разделе «Мышь и клавиатура» и дай управление ещё раз' : m.state === 'unpaired' ? 'сначала привяжи PS5 в разделе «Мышь и клавиатура»' : '';
+      G.why = m.state === 'retry' || m.state === 'error' ? String(m.text || 'нет связи с PS5').slice(0, 200) : m.state === 'pin' ? 'PS5 просит пароль входа, введи его в разделе «Управление» и дай управление ещё раз' : m.state === 'unpaired' ? 'сначала привяжи PS5 в разделе «Управление»' : '';
       if (m.state === 'on' && was !== 'on') toast('PS5 подключена, управление у друга. F8 — забрать', 'ok');
       if (m.state === 'pin') { toast('PS5 просит пароль входа: введи его в настройках Lumo', 'warn'); take(true); }
       if (m.state === 'error' || m.state === 'unpaired') { toast(`Нет связи с PS5: ${m.text || ''}`, 'err'); take(true); }
@@ -302,6 +312,23 @@
   }
 
   window.LumoGuest = { get control() { return G.control; }, get busy() { return G.wanted; }, take };
+  /* ---------- Посредник ---------- */
+  async function relayUi(text) {
+    const i = await window.api.relay.info().catch(() => null);
+    const on = !!(i && i.on);
+    $('#relayTitle').textContent = on ? 'Посредник включён ✓' : 'Не соединяется? Включи посредника';
+    $('#relayForm').style.display = on ? 'none' : '';
+    $('#btnRelayOff').style.display = on ? '' : 'none';
+    $('#relayState').textContent = text || (on ? 'Если напрямую нельзя, видео пойдёт через Cloudflare.' : '');
+  }
+  $('#btnRelaySave').addEventListener('click', async () => {
+    const b = $('#btnRelaySave'); b.disabled = true; $('#relayState').textContent = 'Проверяю ключ…';
+    const r = await window.api.relay.save({ id: $('#relayId').value, token: $('#relayToken').value }).catch(() => null);
+    b.disabled = false;
+    if (r && r.ok) { $('#relayId').value = $('#relayToken').value = ''; relayUi('Ключ подошёл. Теперь создай новое приглашение.'); toast('Посредник включён', 'ok'); } else relayUi((r && r.error) || 'Не получилось сохранить ключ');
+  });
+  $('#btnRelayOff').addEventListener('click', async () => { await window.api.relay.clear(); relayUi('Ключ удалён с этого компьютера.'); });
+  relayUi();
   $('#btnGuestNew').addEventListener('click', invite);
   $('#btnGuestCopy').addEventListener('click', copy);
   $('#btnGuestJoin').addEventListener('click', join);

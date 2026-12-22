@@ -715,6 +715,7 @@ async function toggleLive() {
   if (!(await api.studio.hasKey())) {
     toast('Сначала вставь ключ трансляции в Студии', 'warn');
     openStudio(true);
+    window.LumoTabs.reveal($('#inKey'));
     setTimeout(() => $('#inKey').focus(), 300);
     return;
   }
