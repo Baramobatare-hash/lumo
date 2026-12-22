@@ -24,10 +24,10 @@
   const DRIVE = [
     ['fwd', 'Газ (R2)', 'KeyW', 'r2'], ['back', 'Тормоз (L2)', 'KeyS', 'l2'], ['stl', 'Влево', 'KeyA', 'lx-'], ['str', 'Вправо', 'KeyD', 'lx+'],
     ['hand', 'Ручник (✕)', 'Space', 'cross'], ['fire', 'Огонь (R1)', 'Mouse0', 'r1'], ['gun', 'Оружие (L1)', 'Mouse2', 'l1'], ['gear', 'Выбор оружия (L1)', 'Tab', 'l1'],
-    ['exit', 'Выйти (△)', 'KeyF', 'triangle'], ['horn', 'Гудок / нитро (L3)', 'KeyE', 'l3'],
+    ['exit', 'Выйти (△)', 'KeyF', 'triangle'], ['nitro', 'Нитро (L3)', 'ShiftLeft', 'l3'], ['horn', 'Гудок (L3)', 'KeyE', 'l3'],
     ['light', 'Фары (○)', 'KeyH', 'circle'], ['duck', 'Пригнуться (○)', 'KeyX', 'circle'], ['melee', 'Удар (□)', 'KeyR', 'square'],
     ['look', 'Назад (R3)', 'KeyC', 'r3'], ['radio', 'Радио, меню (←)', 'KeyQ', 'left'],
-    ['leanf', 'Наклон вперёд', 'ShiftLeft', 'ly+'], ['leanb', 'Наклон назад', 'ControlLeft', 'ly-'],
+    ['leanf', 'Наклон вперёд', 'Numpad8', 'ly+'], ['leanb', 'Наклон назад', 'ControlLeft', 'ly-'],
     ['phone', 'Телефон (↑)', 'ArrowUp', 'up'], ['down', 'Навигация (↓)', 'ArrowDown', 'down'], ['radar', 'Мини-карта (↓)', 'KeyZ', 'down'],
     ['left', 'Поворотник ←', 'ArrowLeft', 'left'], ['right', 'Поворотник →', 'ArrowRight', 'right'],
     ['focus', 'Фокус (L3+R3)', 'CapsLock', 'l3+r3'], ['map', 'Карта (тачпад)', 'KeyM', 'touch'],
@@ -114,6 +114,13 @@
   Object.assign(kbm.o, { sens: cfg.sens || 1, dead: cfg.dead ?? 0.18, invertY: !!cfg.invertY });
   // keys2: раскладка с версии 1.6.2, прежняя (bind) к ней не подходит
   for (const l of Object.keys(LAYERS)) for (const a of Object.keys(kbm.o.bind[l])) if (typeof ((cfg.keys2 || {})[l] || {})[a] === 'string') kbm.o.bind[l][a] = cfg.keys2[l][a];
+  // Раскладка из 1.6.2: Shift за рулём был наклоном, теперь это нитро
+  const old = cfg.keys2 && cfg.keys2.drive;
+  if (old && old.nitro === undefined) {
+    const d = kbm.o.bind.drive;
+    if (d.leanf === 'ShiftLeft') d.leanf = Object.values(d).includes('Numpad8') ? '' : 'Numpad8';
+    if (Object.keys(d).some((a) => a !== 'nitro' && d[a] === 'ShiftLeft')) d.nitro = ''; // Shift занят своим действием
+  }
   let paired = false; let account = false; let state = 'off'; let active = false; let timer = 0; let listening = null;
 
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } }
