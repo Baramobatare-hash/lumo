@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#07090e">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Lumo — игра с другом</title>
+<link rel="icon" href="../img/icon.png">
+<link rel="stylesheet" href="play.css">
+</head>
+<body>
+<main id="card">
+  <div class="brand"><img src="../img/icon.png" alt="" width="34" height="34">Lumo</div>
+  <section id="sNone" hidden>
+    <h1>Нужна ссылка-приглашение</h1>
+    <p>Открой ссылку, которую прислал друг, целиком. Он создаёт её в программе Lumo: Настройки → «Игра с другом».</p>
+  </section>
+  <section id="sHello" hidden>
+    <h1>Друг зовёт поиграть</h1>
+    <p>Ты увидишь его игру прямо в браузере. Ставить ничего не нужно. Лучше всего открыть на компьютере в Chrome или Edge.</p>
+    <p class="dim">Соединение прямое, поэтому вы с другом сможете узнать IP-адреса друг друга. Если включён VPN, выключи его.</p>
+    <button id="btnStart" class="main">Присоединиться</button>
+  </section>
+  <section id="sCode" hidden>
+    <h1>Отправь другу этот код</h1>
+    <p>Скопируй его целиком и пришли туда же, откуда пришла ссылка. Когда друг вставит код в Lumo, игра откроется сама.</p>
+    <textarea id="code" rows="4" readonly spellcheck="false" aria-label="Код для друга"></textarea>
+    <button id="btnCopy" class="main">Скопировать код</button>
+    <p class="dim" id="wait">Не закрывай эту вкладку. Жду, пока друг вставит код…</p>
+  </section>
+  <section id="sEnd" hidden>
+    <h1 id="endTitle">Игра закончилась</h1>
+    <p id="endText"></p>
+  </section>
+  <p class="err" id="err" role="alert"></p>
+</main>
+
+<div id="game" hidden>
+  <video id="video" autoplay playsinline></video>
+  <div id="hint" role="status"></div>
+  <div id="badge">За рулём</div>
+  <div id="bar">
+    <span id="status">Подключено</span>
+    <button id="btnPlay">Играть мышью и клавиатурой</button>
+    <button id="btnKeys">Клавиши</button>
+    <label>Мышь <input type="range" id="sens" min="0.2" max="4" step="0.05"></label>
+    <label>Звук <input type="range" id="vol" min="0" max="1" step="0.05"></label>
+    <button id="btnFull">Во весь экран</button>
+    <button id="btnExit">Выйти</button>
+  </div>
+  <div id="keys" hidden><div class="cols"><div><h2>Пешком</h2><dl id="kFoot"></dl></div><div><h2>За рулём (клавиша T)</h2><dl id="kDrive"></dl></div></div><p>Геймпад тоже работает: подключи его и нажми любую кнопку.</p><button id="btnKeysClose">Закрыть</button></div>
+</div>
+<script src="kbm.js"></script>
+<script src="play.js"></script>
+</body>
+</html>

@@ -109,7 +109,7 @@
   /* ---------- Захват и настройки ---------- */
   const $ = (q) => document.querySelector(q);
   const app = $('#app'); const stage = $('#stage'); const link = window.api.link;
-  const kbm = new Kbm((s) => link.input(s));
+  const kbm = new Kbm((s) => { if (!(window.LumoGuest && window.LumoGuest.busy)) link.input(s); }); // пока играет друг, свои нажатия молчат
   const cfg = { enabled: false, nick: '', ...load() };
   Object.assign(kbm.o, { sens: cfg.sens || 1, dead: cfg.dead ?? 0.18, invertY: !!cfg.invertY });
   // keys2: раскладка с версии 1.6.2, прежняя (bind) к ней не подходит
@@ -185,8 +185,20 @@
     else $('#kbmState').textContent = (r && r.error) || 'Не получилось';
   }
 
+  // Для игры с другом: связь с PS5 нужна, даже если сам мышью и клавиатурой не играешь
+  window.LumoKbmHost = {
+    async connect() {
+      if (!cfg.enabled) { cfg.enabled = true; save(); await apply(); }
+      if (!paired) { app.classList.add('drawer-open'); $('#kbmPair').scrollIntoView({ block: 'center' }); say('Сначала привяжи PS5 — это один раз', 'info'); return false; }
+      deactivate();
+      if (state !== 'on') link.connect();
+      return true;
+    },
+  };
+
   async function activate() {
     if (active) return;
+    if (window.LumoGuest && window.LumoGuest.busy) window.LumoGuest.take(true); // F8 — забрать управление у друга
     if (!cfg.enabled || !paired) {
       if (!cfg.enabled) { cfg.enabled = true; save(); await apply(); }
       if (!paired) { app.classList.add('drawer-open'); $('#kbmPair').scrollIntoView({ block: 'center' }); $(account ? '#kbmCode' : '#btnKbmLogin').focus(); say('Сначала привяжи PS5 — это один раз', 'info'); return; }
