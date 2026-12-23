@@ -430,3 +430,10 @@ input[type=text]:focus, input[type=password]:focus, input[type=number]:focus, in
 .more > .hint { display: block; line-height: 1.45; }
 /* Пока открыты настройки, уведомления внизу: сверху вкладки */
 .drawer-open .toasts, .studio-open .toasts { top: auto; right: auto; bottom: 18px; left: 50%; transform: translateX(-50%); align-items: center; }
+
+/* Замер мыши под игру */
+#feelBox { position: absolute; left: 50%; top: 9%; transform: translateX(-50%); z-index: 30; display: none; min-width: 320px; padding: 14px 18px 18px; border-radius: 12px; background: rgba(12, 14, 18, .88); color: #fff; text-align: center; overflow: hidden; pointer-events: none; }
+#feelBox.on { display: block; }
+#feelBox b { display: block; font-size: 16px; font-weight: 600; }
+#feelBox small { opacity: .75; }
+#feelBox i { position: absolute; left: 0; bottom: 0; height: 4px; width: 0; background: var(--accent, #fff); transition: width .3s; }

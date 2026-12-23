@@ -25,6 +25,7 @@
     <div class="edit-bar" id="editBar">Перетаскивай источники мышкой, тяни за уголок — меняется размер <button class="btn small accent" id="btnEditDone">Готово</button></div>
     <div class="kbm-badge">За рулём</div>
     <div id="kbmTips"></div>
+    <div id="feelBox" role="status"><b></b><small>Любая клавиша — остановить</small><i></i></div>
     <div class="guest-badge" id="guestBadge"></div>
     <div class="flash" id="flash"></div>
 
@@ -155,8 +156,12 @@
             </details>
           </div>
           <div class="card" id="kbmSensCard">
+            <button class="btn accent wide" id="btnFeel">Настроить мышь под игру</button>
+            <small class="hint" id="feelState"></small>
+            <button class="btn small quiet-btn" id="btnFeelOff">Убрать настройку</button>
             <label class="field"><span class="spread">Чувствительность мыши <b id="kbmSensVal"></b></span><input type="range" id="kbmSens" min="0.2" max="4" step="0.05"></label>
-            <label class="field"><span class="spread">Мёртвая зона игры <b id="kbmDeadVal"></b></span><input type="range" id="kbmDead" min="0" max="0.4" step="0.01"><small class="hint">Прицел не реагирует на медленную мышь — прибавь. Дёргается — убавь.</small></label>
+            <label class="field"><span class="spread">Чувствительность с прицелом <b id="kbmAimVal"></b></span><input type="range" id="kbmAim" min="0.2" max="3" step="0.05"></label>
+            <label class="field" id="kbmDeadBox"><span class="spread">Мёртвая зона игры <b id="kbmDeadVal"></b></span><input type="range" id="kbmDead" min="0" max="0.4" step="0.01"><small class="hint">Прицел не реагирует на медленную мышь — прибавь. Дёргается — убавь.</small></label>
             <label class="switch"><span>Инвертировать по вертикали</span><input type="checkbox" id="chkKbmInv"><i></i></label>
           </div>
           <details class="more" id="kbmKeysBox"><summary>Раскладка клавиш</summary>
@@ -305,6 +310,7 @@
 <script src="tabs.js"></script>
 <script src="framegen.js"></script>
 <script src="renderer.js"></script>
+<script src="feel.js"></script>
 <script src="kbm.js"></script>
 <script src="guest.js"></script>
 <script src="studio.js"></script>

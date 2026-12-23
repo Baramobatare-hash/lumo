@@ -125,6 +125,7 @@
     let m; try { m = JSON.parse(s); } catch { return; }
     if (m.t === 'bye') { end('Друг завершил игру', 'Чтобы продолжить, попроси новое приглашение.'); return; }
     if (m.t !== 'state') return;
+    kbm.o.feel = window.LumoKbmCore.goodFeel(m.feel); // замер камеры сделан у друга, а мышь здесь
     const was = control; const before = why();
     control = !!m.control; ps5 = String(m.ps5); wanted = !!m.wanted; failed = !!m.failed;
     if (control && !was) hint('Управление у тебя! Щёлкни по картинке или возьми геймпад');

@@ -40,23 +40,23 @@
     ShiftLeft: 'Shift', ShiftRight: 'Shift пр.', ControlLeft: 'Ctrl', ControlRight: 'Ctrl пр.', AltLeft: 'Alt', AltRight: 'Alt пр.', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', CapsLock: 'Caps', Backspace: 'Backsp.' };
   const keyName = (c) => (c ? NAMES[c] || c.replace(/^(Key|Digit)/, '').replace('Numpad', 'Num ') : '—');
 
-  /** Скорость мыши (пикс/мс) → отклонение стика. Мёртвую зону игры перепрыгиваем, дальше растём почти линейно */
-  function stick(vx, vy, o) {
-    const v = Math.hypot(vx, vy);
-    if (v < 0.004) return [0, 0];
-    const m = Math.min(1, v * o.sens * 0.42);
-    const out = Math.min(1, o.dead + (1 - o.dead) * Math.pow(m, 0.85));
-    return [(vx / v) * out, (vy / v) * out];
+  /** Какое отклонение стика даёт нужную скорость поворота r (0…1 от самой быстрой).
+      c — замер игры [[отклонение, скорость], …] из feel.js; без него угадываем обычную для стика кривую */
+  function deflect(r, dead, c) {
+    if (!c) return dead + (1 - dead) * Math.pow(r, 0.7);
+    for (let i = 1; i < c.length; i++) if (r <= c[i][1]) { const [d0, r0] = c[i - 1]; const [d1, r1] = c[i]; return d0 + ((d1 - d0) * (r - r0)) / Math.max(1e-6, r1 - r0); }
+    return 1;
   }
-
+  const SPREAD = 28;  // мс: игра читает геймпад раз в кадр, поэтому движение растягиваем примерно на кадр
+  const DEBT = 170;   // мс: сколько поворота можно «задолжать», если рукой двинули быстрее, чем умеет игра
   class Kbm {
     constructor(send) {
       this.send = send;
-      this.o = { sens: 1, dead: 0.18, invertY: false, bind: { foot: defaults('foot'), drive: defaults('drive') } };
+      this.o = { sens: 1, aim: 1, dead: 0.18, feel: null, invertY: false, bind: { foot: defaults('foot'), drive: defaults('drive') } };
       this.layer = 'foot'; this.leaving = false; this.onLayer = () => {};
       this.clear();
     }
-    clear() { this.keys = new Set(); this.hit = new Map(); this.pulse = new Map(); this.dx = 0; this.dy = 0; this.vx = 0; this.vy = 0; this.moved = false; this.movedAt = 0; this.t = 0; this.last = ''; this.sentAt = 0; }
+    clear() { this.keys = new Set(); this.hit = new Map(); this.pulse = new Map(); this.dx = 0; this.dy = 0; this.px = 0; this.py = 0; this.moved = false; this.movedAt = 0; this.t = 0; this.last = ''; this.sentAt = 0; }
     setLayer(l) { this.leaving = false; if (l !== this.layer) { this.layer = l; this.onLayer(l); } }
     down(c) {
       const b = this.o.bind[this.layer];
@@ -78,11 +78,6 @@
     step(now) {
       const dt = this.t ? Math.min(50, Math.max(1, now - this.t)) : 4;
       this.t = now;
-      // Скорость мыши сглаживаем совсем чуть-чуть (~6 мс), полный останов — без хвоста
-      const k = 1 - Math.exp(-dt / 6);
-      this.vx += (this.dx / dt - this.vx) * k; this.vy += (this.dy / dt - this.vy) * k;
-      this.dx = 0; this.dy = 0;
-      if (this.moved) { this.movedAt = now; this.moved = false; } else if (now - this.movedAt > 40) { this.vx = 0; this.vy = 0; }
       for (const c of this.keys) this.hit.set(c, 1);
       const bind = this.o.bind[this.layer]; const out = new Set(); const aimed = [];
       for (const [a, , , what] of LAYERS[this.layer]) {
@@ -94,7 +89,20 @@
       let lx = on('lx+') - on('lx-'); let ly = on('ly+') - on('ly-');
       const n = Math.hypot(lx, ly) || 1; const w = on('walk') ? 0.5 : 1;
       lx = (lx / n) * w; ly = (ly / n) * w;
-      const [rx, ry] = stick(this.vx, this.vy * (this.o.invertY ? 1 : -1), this.o);
+      // Мышь на ПК поворачивает на расстояние, а стик — на скорость. Копим пройденный мышью путь и отдаём его игре
+      // скоростью так, чтобы сумма сошлась: сдвинул мышь на столько же — повернулся на столько же
+      const l2 = on('l2'); const f = this.o.feel;
+      const g = this.o.sens * (l2 ? this.o.aim * ((f && f.aimK) || 1) : 1) * 0.42;
+      this.px += this.dx * g; this.py += this.dy * g * (this.o.invertY ? 1 : -1);
+      this.dx = 0; this.dy = 0;
+      if (this.moved) { this.movedAt = now; this.moved = false; }
+      let p = Math.hypot(this.px, this.py); let rx = 0; let ry = 0;
+      if (p > DEBT) { this.px *= DEBT / p; this.py *= DEBT / p; p = DEBT; }
+      if (p > 0.12 || (p > 0 && now - this.movedAt < 40)) {
+        const rate = Math.min(1, p / SPREAD); const d = Math.min(1, deflect(rate, this.o.dead, f && ((l2 && f.aimCurve) || f.curve)));
+        rx = (this.px / p) * d; ry = (this.py / p) * d;
+        const left = Math.max(0, 1 - (rate * dt) / p); this.px *= left; this.py *= left;
+      } else { this.px = 0; this.py = 0; }
       let mask = 0;
       for (const [a, b] of Object.entries(BIT)) if (on(a)) mask |= 1 << b;
       const r = (x) => Math.round(x * 1000);
@@ -127,14 +135,21 @@
     layer() { if (this.mode === 'on' && !this.shown) return; if (this.mode === 'off') { if (this.shown) this.draw(); return; } this.enter(); }
   }
 
-  if (typeof document === 'undefined' || !window.api) { window.LumoKbmCore = { Kbm, stick, LAYERS, Tips, TIPS }; return; }
+  /** Замер из настроек или от друга: берём, только если он похож на правду */
+  function goodFeel(f) {
+    const curve = (c) => Array.isArray(c) && c.length > 2 && c.length < 40 && c.every((p, i) => Array.isArray(p) && p.length === 2 && p.every((x) => typeof x === 'number' && x >= 0 && x <= 1) && (!i || (p[0] > c[i - 1][0] && p[1] >= c[i - 1][1]))) && c[c.length - 1][1] === 1;
+    if (!f || !curve(f.curve)) return null;
+    return { curve: f.curve, ...(curve(f.aimCurve) && f.aimK >= 0.4 && f.aimK <= 3 ? { aimCurve: f.aimCurve, aimK: f.aimK } : {}) };
+  }
+
+  if (typeof document === 'undefined' || !window.api) { window.LumoKbmCore = { Kbm, deflect, goodFeel, LAYERS, Tips, TIPS }; return; }
 
   /* ---------- Захват и настройки ---------- */
   const $ = (q) => document.querySelector(q);
   const app = $('#app'); const stage = $('#stage'); const link = window.api.link;
   const kbm = new Kbm((s) => { if (!(window.LumoGuest && window.LumoGuest.busy)) link.input(s); }); // пока играет друг, свои нажатия молчат
   const cfg = { enabled: false, nick: '', ...load() };
-  Object.assign(kbm.o, { sens: cfg.sens || 1, dead: cfg.dead ?? 0.18, invertY: !!cfg.invertY });
+  Object.assign(kbm.o, { sens: cfg.sens || 1, aim: cfg.aim || 1, feel: goodFeel(cfg.feel), dead: cfg.dead ?? 0.18, invertY: !!cfg.invertY });
   // keys2: раскладка с версии 1.6.2, прежняя (bind) к ней не подходит
   for (const l of Object.keys(LAYERS)) for (const a of Object.keys(kbm.o.bind[l])) if (typeof ((cfg.keys2 || {})[l] || {})[a] === 'string') kbm.o.bind[l][a] = cfg.keys2[l][a];
   // Раскладка из 1.6.2: Shift за рулём был наклоном, теперь это нитро
@@ -149,8 +164,8 @@
 
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } }
   function save() {
-    const { sens, dead, invertY, bind } = kbm.o;
-    try { localStorage.setItem(KEY, JSON.stringify({ enabled: cfg.enabled, nick: cfg.nick, sens, dead, invertY, keys2: bind, tips: tips.mode })); } catch { /* ignore */ }
+    const { sens, aim, feel, dead, invertY, bind } = kbm.o;
+    try { localStorage.setItem(KEY, JSON.stringify({ enabled: cfg.enabled, nick: cfg.nick, sens, aim, feel, dead, invertY, keys2: bind, tips: tips.mode })); } catch { /* ignore */ }
   }
   const say = (t, k) => (window.toast ? window.toast(t, k) : console.log(t));
 
@@ -220,8 +235,58 @@
     },
   };
 
+  /* ---------- Настройка мыши под игру: замер по картинке, см. feel.js ---------- */
+  let tuning = null; // { off } — идёт замер
+  async function tune() {
+    if (tuning) return;
+    const F = window.LumoFeel; const video = $('#video'); const box = $('#feelBox');
+    if (!video.videoWidth || video.paused) { say('Сначала включи картинку с карты захвата', 'warn'); return; }
+    if (window.LumoGuest && window.LumoGuest.busy) { say('Сначала забери управление у друга', 'warn'); return; }
+    if (!(await window.LumoKbmHost.connect())) return;
+    const T = { off: false }; tuning = T;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const show = (t, p) => { box.firstElementChild.textContent = t; box.lastElementChild.style.width = `${Math.round(p * 100)}%`; };
+    const cancel = (e) => { if (e.type === 'keydown') stop(e); T.off = true; };
+    app.classList.remove('drawer-open', 'studio-open'); box.classList.add('on');
+    window.addEventListener('keydown', cancel, true); window.addEventListener('mousedown', cancel, true); window.addEventListener('blur', cancel);
+    // PS5 должна слышать геймпад постоянно: молчание дольше 0,4 с она примет за отпущенный стик
+    let line = '0 0 0 0 0 0 0'; const beat = setInterval(() => { if (!T.off) link.input(line); }, 50);
+    const send = (s) => { line = s; link.input(s); };
+    const c = document.createElement('canvas'); c.width = F.W; c.height = F.H;
+    const g = c.getContext('2d', { willReadFrequently: true }); let sink = null; let aiming = false;
+    const frame = () => {
+      if (tuning !== T) return;
+      if (sink) { const w = video.videoWidth; const h = video.videoHeight; g.drawImage(video, 0, h * 0.24, w, h * 0.38, 0, 0, F.W, F.H); sink(F.edges(g.getImageData(0, 0, F.W, F.H).data, aiming)); }
+      video.requestVideoFrameCallback(frame);
+    };
+    video.requestVideoFrameCallback(frame);
+    let res = null; let why = '';
+    try {
+      for (let i = 0; i < 300 && state !== 'on' && !T.off; i++) { show('Подключаюсь к PS5…', 0); if (state === 'error' || state === 'pin') { why = 'Нет связи с PS5'; T.off = true; } await wait(100); }
+      if (state !== 'on' && !T.off) { why = 'PS5 не ответила'; T.off = true; }
+      for (let i = 3; i > 0 && !T.off; i--) { show(`Начинаю через ${i}. Ничего не трогай`, 0); await wait(1000); }
+      if (!T.off) res = await F.run({ send, wait, now: () => performance.now(), onFrame: (f) => { sink = f; }, stopped: () => T.off || state !== 'on', step: (p, aim) => { aiming = aim; show(aim ? 'Меряю камеру с прицелом…' : 'Меряю камеру…', p); } });
+    } finally {
+      clearInterval(beat); link.input('0 0 0 0 0 0 0'); tuning = null; box.classList.remove('on');
+      window.removeEventListener('keydown', cancel, true); window.removeEventListener('mousedown', cancel, true); window.removeEventListener('blur', cancel);
+    }
+    const good = goodFeel(res);
+    if (good) { kbm.o.feel = good; save(); show_feel(); say(good.aimCurve ? 'Мышь настроена под игру. F8 — играть' : 'Мышь настроена, но прицел измерить не вышло. Возьми оружие в руки и повтори', good.aimCurve ? 'ok' : 'warn'); }
+    else if (T.off) say(why || 'Настройка мыши остановлена', why ? 'err' : 'info');
+    else if (state !== 'on') say('Связь с PS5 прервалась, настройка не закончена', 'err');
+    else say('Не вижу, как крутится камера. Встань на открытом месте, закрой меню игры и повтори', 'warn');
+  }
+  function show_feel() {
+    const f = kbm.o.feel;
+    $('#kbmDeadBox').style.display = f ? 'none' : '';
+    $('#btnFeelOff').style.display = f ? '' : 'none';
+    $('#btnFeel').textContent = f ? 'Настроить заново' : 'Настроить мышь под игру';
+    $('#btnFeel').classList.toggle('accent', !f);
+    $('#feelState').textContent = f ? (f.aimCurve ? 'Настроено. Поменял чувствительность в самой игре — настрой заново.' : 'Настроено без прицела. Возьми оружие и настрой заново.') : 'Встань на открытом месте без людей, с оружием в руках. Полминуты камера будет крутиться сама.';
+  }
+
   async function activate() {
-    if (active) return;
+    if (active || tuning) return;
     if (window.LumoGuest && window.LumoGuest.busy) window.LumoGuest.take(true); // F8 — забрать управление у друга
     if (!cfg.enabled || !paired) {
       if (!cfg.enabled) { cfg.enabled = true; save(); await apply(); }
@@ -269,6 +334,7 @@
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   window.addEventListener('keydown', (e) => {
     if (listening) { stop(e); if (!['Escape', 'F8', 'F1'].includes(e.code)) bind(e.code); else bind(null); return; }
+    if (tuning) return;
     if (e.code === 'F8') { stop(e); if (!e.repeat) { if (active) deactivate(); else activate(); } return; }
     if (!active) return;
     // F9 — клип, F11 — полный экран: работают и во время игры
@@ -333,12 +399,17 @@
   const show = () => {
     for (const b of document.querySelectorAll('#segTips button')) b.classList.toggle('on', b.dataset.t === tips.mode);
     $('#kbmSens').value = kbm.o.sens; $('#kbmSensVal').textContent = kbm.o.sens.toFixed(2);
+    $('#kbmAim').value = kbm.o.aim; $('#kbmAimVal').textContent = kbm.o.aim.toFixed(2);
     $('#kbmDead').value = kbm.o.dead; $('#kbmDeadVal').textContent = Math.round(kbm.o.dead * 100) + '%';
-    for (const r of [$('#kbmSens'), $('#kbmDead')]) r.style.setProperty('--val', ((r.value - r.min) / (r.max - r.min)) * 100);
+    for (const r of [$('#kbmSens'), $('#kbmAim'), $('#kbmDead')]) r.style.setProperty('--val', ((r.value - r.min) / (r.max - r.min)) * 100);
+    show_feel();
     $('#chkKbmInv').checked = kbm.o.invertY; $('#kbmNick').value = cfg.nick || '';
   };
   $('#chkKbm').addEventListener('change', (e) => { cfg.enabled = e.target.checked; save(); apply(); });
   $('#kbmSens').addEventListener('input', (e) => { kbm.o.sens = Number(e.target.value); save(); show(); });
+  $('#kbmAim').addEventListener('input', (e) => { kbm.o.aim = Number(e.target.value); save(); show(); });
+  $('#btnFeel').addEventListener('click', tune);
+  $('#btnFeelOff').addEventListener('click', () => { kbm.o.feel = null; save(); show_feel(); });
   $('#kbmDead').addEventListener('input', (e) => { kbm.o.dead = Number(e.target.value); save(); show(); });
   $('#chkKbmInv').addEventListener('change', (e) => { kbm.o.invertY = e.target.checked; save(); });
   $('#btnKbmPair').addEventListener('click', pair);

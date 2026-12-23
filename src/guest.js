@@ -248,7 +248,7 @@
   }
 
   /* ---------- Управление ---------- */
-  function sync() { tell({ t: 'state', control: G.control, ps5: G.ps5, wanted: G.wanted, failed: !G.wanted && !!G.why }); }
+  function sync() { tell({ t: 'state', control: G.control, ps5: G.ps5, wanted: G.wanted, failed: !G.wanted && !!G.why, feel: (window.LumoKbm && window.LumoKbm.o.feel) || null }); }
   function release() { if (!G.neutral) { G.neutral = true; link.input(NEUTRAL); } }
   function onInput(s) {
     if (!G.control) return;
