@@ -95,7 +95,10 @@ function onLine(m) {
   if (kind === 'quit' && L.want) retry(QUIT[Number(m[1])] || m[2]);
 }
 
-async function find() {
+let finding = null;
+/** Поиск консолей в сети. Одновременные запросы ждут один и тот же ответ */
+function find() { finding = finding || search().finally(() => { finding = null; }); return finding; }
+async function search() {
   L.hosts = [];
   const r = await ask('find', ['found'], 6000);
   const seen = new Map(L.hosts.map((h) => [h.id || h.ip, h]));
@@ -139,6 +142,61 @@ function disconnect() {
   write('stop');
   if (L.state !== 'off') set('off');
 }
+
+/* ---------- Питание: разбудить и усыпить ---------- */
+const powFile = () => path.join(app.getPath('userData'), 'power.json');
+function power() { try { const j = JSON.parse(fs.readFileSync(powFile(), 'utf8')); return { on: !!j.on, off: !!j.off }; } catch { return { on: false, off: false }; } }
+/** Наша консоль и её состояние: standby — спит, ready — включена, null — не отвечает */
+async function look(c) { const hosts = await find(); return hosts.find((x) => x.id === c.mac) || (hosts.length === 1 && !c.mac ? hosts[0] : null); }
+
+async function wake() {
+  const c = load();
+  if (!c) return { ok: false, error: 'Сначала привяжи PS5' };
+  if (!start()) return { ok: false, error: 'Модуль LumoLink.exe не найден' };
+  for (let i = 0, seen = false; i < 14; i++) {
+    const h = await look(c);
+    if (h && h.state !== 'standby') return { ok: true, was: !i };
+    if (!h && !seen && i >= 2) return { ok: false, error: 'PS5 не отвечает. Проверь, что на ней включено «Включение PS5 по сети», а VPN на компьютере выключен' };
+    if (h) { seen = true; write(`wake ${h.ip} ${c.regist}`); }
+    await sleep(2000);
+  }
+  return { ok: false, error: 'PS5 не проснулась' };
+}
+
+/** Усыпить можно только через открытую связь: если её нет, ненадолго подключаемся */
+async function rest() {
+  const c = load();
+  if (!c) return { ok: false, error: 'Сначала привяжи PS5' };
+  if (!start()) return { ok: false, error: 'Модуль LumoLink.exe не найден' };
+  if (L.state !== 'on') {
+    // connect() будит спящую консоль, поэтому сначала смотрим, не спит ли она уже
+    const h = await look(c) || await look(c);
+    if (!h) return { ok: false, error: 'PS5 не отвечает' };
+    if (h.state === 'standby') return { ok: true, was: true };
+    if (!L.want) { L.want = true; L.tries = 0; connect(); }
+    for (let i = 0; i < 120 && L.state !== 'on'; i++) { if (L.state === 'error' || L.state === 'pin' || !L.want) break; await sleep(100); }
+    if (L.state !== 'on') { disconnect(); return { ok: false, error: 'Не удалось подключиться к PS5, чтобы её усыпить' }; }
+    await sleep(500);
+  }
+  // Дальше связь закроет сама консоль — это не обрыв
+  L.want = false; L.tries = 0; L.run++; clearTimeout(L.timer);
+  const r = await ask('bed', ['bed'], 3000);
+  await sleep(1500);
+  write('stop'); set('off');
+  return r && r[1] === '1' ? { ok: true } : { ok: false, error: 'PS5 не приняла команду' };
+}
+let powering = null;
+const once = (f) => { powering = powering || f().finally(() => { powering = null; }); return powering; };
+/** При запуске Lumo */
+async function onStart(say) {
+  if (!power().on || !load()) return;
+  const t = setTimeout(() => say({ text: 'Бужу PS5…' }), 2500);
+  const r = await once(wake);
+  clearTimeout(t);
+  if (!r.ok) say({ text: r.error, kind: 'warn' }); else if (!r.was) say({ text: 'PS5 включена', kind: 'ok' });
+}
+/** При выходе из Lumo: true — нужно подождать */
+const restOnExit = () => power().off && !!load();
 
 function shutdown() {
   L.want = false; L.run++;
@@ -261,7 +319,11 @@ function setup(send) {
   ipcMain.handle('link:forget', () => { disconnect(); for (const f of [file(), accFile()]) try { fs.unlinkSync(f); } catch { /* нет файла */ } });
   ipcMain.handle('link:connect', () => { if (!L.want) { L.want = true; L.tries = 0; connect(); } });
   ipcMain.handle('link:disconnect', () => disconnect());
+  ipcMain.handle('power:info', () => power());
+  ipcMain.handle('power:set', (_e, o) => { try { fs.writeFileSync(powFile(), JSON.stringify({ on: !!(o && o.on), off: !!(o && o.off) })); } catch { /* ignore */ } });
+  ipcMain.handle('power:wake', () => once(wake));
+  ipcMain.handle('power:sleep', () => once(rest));
   ipcMain.handle('link:pin', (_e, s) => { if (/^\d{4,8}$/.test(s)) { write(`pin ${s}`); set('connecting'); } });
   ipcMain.on('link:input', (_e, s) => { if (L.state === 'on' && typeof s === 'string' && /^(-?\d{1,5} ){6}\d{1,5}$/.test(s)) write(`s ${s}`); });
 }
-module.exports = { setup, shutdown, encodeId };
+module.exports = { setup, shutdown, encodeId, onStart, restOnExit, rest: () => once(rest) };

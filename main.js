@@ -48,6 +48,7 @@ function createWindow() {
   });
 
   win.once('ready-to-show', () => win.show());
+  win.webContents.once('did-finish-load', () => setTimeout(() => link.onStart(powerSay), 500));
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
 
   win.on('enter-full-screen', () => win.webContents.send('win:fullscreen', true));
@@ -356,6 +357,18 @@ ipcMain.on('flow:frame', (_e, m) => {
 /* ---------- Мышь и клавиатура: связь с PS5 (LumoLink.exe) ---------- */
 relay.setup();
 link.setup((m) => { if (win && !win.isDestroyed()) win.webContents.send('link:msg', m); });
+
+// «PS5 одной кнопкой»: проснулась вместе с Lumo, уснула вместе с ней
+const powerSay = (m) => { if (win && !win.isDestroyed()) win.webContents.send('power:msg', m); };
+let rested = false;
+app.on('before-quit', (e) => {
+  if (rested || updating || !link.restOnExit()) return; // при обновлении Lumo сразу запустится снова
+  e.preventDefault();
+  rested = true;
+  flowStop();
+  if (win && !win.isDestroyed()) win.hide();
+  Promise.race([link.rest().catch(() => {}), new Promise((r) => setTimeout(r, 25000))]).then(() => app.quit());
+});
 
 app.on('will-quit', () => {
   link.shutdown();

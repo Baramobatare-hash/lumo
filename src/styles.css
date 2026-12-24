@@ -236,6 +236,7 @@ input[type=range]:hover::-webkit-slider-thumb { transform: scale(1.15); }
 #pane-control > .card, #pane-scene > *, #pane-mix > .more, #pane-clips > .hint, #keysBox, #kbmKeysBox[open] { grid-column: 1 / -1; }
 #kbmBox { display: contents; }
 #kbmSensCard { grid-row: span 3; }
+#lookCard { grid-row: span 2; }
 #kbmKeysBox[open] { order: 1; }
 #kbmKeysBox .kbm-keys { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 #kbmKeysBox .seg { max-width: 320px; }
@@ -437,3 +438,13 @@ input[type=text]:focus, input[type=password]:focus, input[type=number]:focus, in
 #feelBox b { display: block; font-size: 16px; font-weight: 600; }
 #feelBox small { opacity: .75; }
 #feelBox i { position: absolute; left: 0; bottom: 0; height: 4px; width: 0; background: var(--accent, #fff); transition: width .3s; }
+
+/* Улучшение картинки */
+#video, #fgCanvas { filter: var(--look, none); }
+#segLook { flex-wrap: wrap; }
+.peek .scrim { opacity: 0; }
+.peek #drawer { background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; }
+.peek #drawer * { visibility: hidden; }
+.peek #lookCard, .peek #drawer #lookCard * { visibility: visible; }
+.peek #lookCard { background: rgba(12, 14, 18, .82); }
+#kbmPower .row { display: flex; gap: 8px; }

@@ -266,6 +266,11 @@ int main(void)
 			uint8_t rk[17] = { 0 };
 			if(from_hex(rk, 16, p[2])) chiaki_discovery_wakeup(&logger, NULL, p[1], strtoull((char *)rk, NULL, 16), true);
 		}
+		else if(!strcmp(p[0], "bed"))
+		{
+			bool ok = session_alive && session_connected && chiaki_session_goto_bed(&session) == CHIAKI_ERR_SUCCESS;
+			say("bed\t%d", ok ? 1 : 0);
+		}
 		else if(!strcmp(p[0], "stop")) session_end();
 	}
 	session_end();

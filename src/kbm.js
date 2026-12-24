@@ -57,10 +57,11 @@
       this.clear();
     }
     clear() { this.keys = new Set(); this.hit = new Map(); this.pulse = new Map(); this.dx = 0; this.dy = 0; this.px = 0; this.py = 0; this.moved = false; this.movedAt = 0; this.t = 0; this.last = ''; this.sentAt = 0; }
-    setLayer(l) { this.leaving = false; if (l !== this.layer) { this.layer = l; this.onLayer(l); } }
+    /** by: hand — клавишей, exit — вышел из машины, auto — Lumo по картинке */
+    setLayer(l, by) { this.leaving = false; if (l !== this.layer) { this.layer = l; this.onLayer(l, by); } }
     down(c) {
       const b = this.o.bind[this.layer];
-      if (c === b.mode) { this.setLayer(this.layer === 'foot' ? 'drive' : 'foot'); return; }
+      if (c === b.mode) { this.setLayer(this.layer === 'foot' ? 'drive' : 'foot', 'hand'); return; }
       this.keys.add(c); this.hit.set(c, 0);
       if (this.layer === 'drive' && c === b.exit) this.leaving = true;
     }
@@ -68,7 +69,7 @@
       // Очень короткое нажатие всё равно должно дойти до консоли
       if (this.hit.get(c) === 0) this.pulse.set(c, this.t + 40);
       this.hit.delete(c); this.keys.delete(c);
-      if (this.leaving && c === this.o.bind.drive.exit) this.setLayer('foot'); // вышел из машины — дальше пешком
+      if (this.leaving && c === this.o.bind.drive.exit) this.setLayer('foot', 'exit'); // вышел из машины — дальше пешком
     }
     move(x, y) { this.dx += x; this.dy += y; this.moved = true; }
     wheel(d, now) { this.pulse.set(d < 0 ? 'WheelUp' : 'WheelDown', now + 90); }
@@ -165,7 +166,7 @@
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } }
   function save() {
     const { sens, aim, feel, dead, invertY, bind } = kbm.o;
-    try { localStorage.setItem(KEY, JSON.stringify({ enabled: cfg.enabled, nick: cfg.nick, sens, aim, feel, dead, invertY, keys2: bind, tips: tips.mode })); } catch { /* ignore */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ enabled: cfg.enabled, scene: cfg.scene, nick: cfg.nick, sens, aim, feel, dead, invertY, keys2: bind, tips: tips.mode })); } catch { /* ignore */ }
   }
   const say = (t, k) => (window.toast ? window.toast(t, k) : console.log(t));
 
@@ -174,6 +175,7 @@
   };
   function show_state(text) {
     $('#kbmPair').style.display = paired ? 'none' : '';
+    $('#kbmPower').style.display = paired ? '' : 'none';
     $('#btnKbmLogin').textContent = account ? '1. Аккаунт PSN получен ✓' : '1. Войти в PSN';
     $('#btnKbmLogin').classList.toggle('accent', !account);
     $('#btnKbmPair').classList.toggle('accent', account);
@@ -300,7 +302,22 @@
     catch { try { await stage.requestPointerLock(); } catch { say('Не удалось захватить мышь, щёлкни по картинке и нажми F8 ещё раз', 'warn'); } }
   }
 
-  kbm.onLayer = (l) => {
+  /* ---------- Сам понимает, пешком ты или за рулём: см. scene.js ---------- */
+  const scene = new window.LumoScene.Scene({
+    video: $('#video'),
+    change: (l) => { if (active) kbm.setLayer(l, 'auto'); },
+    progress: (done) => { show_scene(); if (done) say('Научился: раскладка теперь меняется сама, когда садишься за руль', 'ok'); },
+  });
+  scene.on = cfg.scene !== false;
+  function show_scene() {
+    const L = scene.L; const p = Math.round(L.progress() * 100);
+    $('#chkScene').checked = scene.on;
+    $('#sceneState').textContent = !scene.on ? '' : L.ready ? 'Готово: раскладка меняется сама. Ошиблась — нажми T, запомню.' : p ? `Учусь: ${p}%. Пока переключай сам: T, когда сел за руль.` : 'Первые поездки переключай сам: T, когда сел за руль. Я запомню, чем отличается экран.';
+    $('#btnSceneReset').style.display = scene.on && p ? '' : 'none';
+  }
+
+  kbm.onLayer = (l, by) => {
+    if (active) scene.note(l, by);
     app.classList.toggle('kbm-drive', l === 'drive');
     if (active) tips.layer();
     if (active) say(l === 'drive' ? `За рулём: ${keyName(kbm.o.bind.drive.fwd)} — газ, ${keyName(kbm.o.bind.drive.back)} — тормоз` : 'Пешком', 'info');
@@ -310,6 +327,7 @@
     if (document.pointerLockElement) document.exitPointerLock();
     if (!active) return;
     active = false;
+    scene.stop(); show_scene();
     clearInterval(timer);
     kbm.release();
     tips.hide();
@@ -318,9 +336,10 @@
 
   document.addEventListener('pointerlockchange', () => {
     if (document.pointerLockElement !== stage) { if (active) { deactivate(); say('Мышь и клавиатура свободны. F8 — вернуться в игру', 'info'); } return; }
-    active = true;
     kbm.clear();
     kbm.setLayer('foot');
+    active = true;
+    scene.start('foot');
     app.classList.add('kbm-on');
     tips.enter();
     clearInterval(timer);
@@ -408,6 +427,8 @@
   $('#chkKbm').addEventListener('change', (e) => { cfg.enabled = e.target.checked; save(); apply(); });
   $('#kbmSens').addEventListener('input', (e) => { kbm.o.sens = Number(e.target.value); save(); show(); });
   $('#kbmAim').addEventListener('input', (e) => { kbm.o.aim = Number(e.target.value); save(); show(); });
+  $('#chkScene').addEventListener('change', (e) => { cfg.scene = scene.on = e.target.checked; save(); show_scene(); });
+  $('#btnSceneReset').addEventListener('click', () => scene.reset());
   $('#btnFeel').addEventListener('click', tune);
   $('#btnFeelOff').addEventListener('click', () => { kbm.o.feel = null; save(); show_feel(); });
   $('#kbmDead').addEventListener('input', (e) => { kbm.o.dead = Number(e.target.value); save(); show(); });
@@ -418,6 +439,25 @@
   $('#btnKbmPin').addEventListener('click', () => { link.pin($('#kbmPin').value); $('#kbmPin').value = ''; });
   $('#btnKbmForget').addEventListener('click', async () => { deactivate(); await link.forget(); paired = false; account = false; state = 'off'; show_state(); });
   $('#btnKbmReset').addEventListener('click', () => { kbm.o.bind[tab] = defaults(tab); save(); drawKeys(); });
+
+  /* ---------- Питание PS5 ---------- */
+  const power = window.api.link.power;
+  const pw = { busy: false };
+  async function show_power() { const p = await power.info(); if (!p) return; $('#chkPowOn').checked = !!p.on; $('#chkPowOff').checked = !!p.off; }
+  async function do_power(on) {
+    if (pw.busy) return;
+    pw.busy = true; $('#btnPowOn').disabled = $('#btnPowOff').disabled = true;
+    $('#powState').textContent = on ? 'Бужу PS5…' : 'Усыпляю PS5…';
+    if (!on) deactivate();
+    const r = await (on ? power.wake() : power.sleep());
+    pw.busy = false; $('#btnPowOn').disabled = $('#btnPowOff').disabled = false;
+    $('#powState').textContent = r && r.ok ? (on ? 'PS5 включена' : 'PS5 уходит в режим покоя') : (r && r.error) || 'Не получилось';
+  }
+  $('#btnPowOn').addEventListener('click', () => do_power(true));
+  $('#btnPowOff').addEventListener('click', () => do_power(false));
+  for (const q of ['#chkPowOn', '#chkPowOff']) $(q).addEventListener('change', () => power.set({ on: $('#chkPowOn').checked, off: $('#chkPowOff').checked }));
+  power.onMsg((m) => { $('#powState').textContent = m.text; say(m.text, m.kind || 'info'); });
+  show_power(); show_scene();
   show(); drawKeys(); apply();
   window.LumoKbm = kbm;
 })();

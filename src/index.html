@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' wss://irc-ws.chat.twitch.tv">
+        content="default-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' wss://irc-ws.chat.twitch.tv">
   <title>Lumo</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -24,6 +24,7 @@
     <div id="editLayer"></div>
     <div class="edit-bar" id="editBar">Перетаскивай источники мышкой, тяни за уголок — меняется размер <button class="btn small accent" id="btnEditDone">Готово</button></div>
     <div class="kbm-badge">За рулём</div>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="lumoLook" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feConvolveMatrix id="lookKernel" order="3" kernelMatrix="0 0 0 0 1 0 0 0 0" divisor="1" edgeMode="duplicate" preserveAlpha="true"/><feComponentTransfer><feFuncR type="table" tableValues="0 1"/><feFuncG type="table" tableValues="0 1"/><feFuncB type="table" tableValues="0 1"/></feComponentTransfer></filter></svg>
     <div id="kbmTips"></div>
     <div id="feelBox" role="status"><b></b><small>Любая клавиша — остановить</small><i></i></div>
     <div class="guest-badge" id="guestBadge"></div>
@@ -109,6 +110,16 @@
             <div class="seg" id="segFit"><button data-fit="contain">Вписать</button><button data-fit="cover">Заполнить</button><button data-fit="fill">Растянуть</button></div>
           </div>
         </div>
+        <div class="card" id="lookCard">
+          <div class="field"><span>Улучшение картинки</span>
+            <div class="seg" id="segLook"><button data-k="off">Как есть</button><button data-k="crisp">Чётче</button><button data-k="dark">В темноте</button><button data-k="vivid">Сочно</button></div>
+          </div>
+          <label class="field"><span class="spread">Чёткость <b id="lookSharpVal"></b></span><input type="range" id="lookSharp" min="0" max="100" step="5"></label>
+          <label class="field"><span class="spread">Осветлить тёмное <b id="lookDarkVal"></b></span><input type="range" id="lookDark" min="0" max="100" step="5"></label>
+          <label class="field"><span class="spread">Контраст <b id="lookContrastVal"></b></span><input type="range" id="lookContrast" min="0" max="100" step="5"></label>
+          <label class="field"><span class="spread">Насыщенность <b id="lookColorVal"></b></span><input type="range" id="lookColor" min="0" max="100" step="5"></label>
+          <small class="hint">Видно только на твоём экране: эфир, запись и друг получают исходную картинку.</small>
+        </div>
         <div class="card fg-card">
           <label class="switch"><span>Генерация кадров<small>Делает игры в 30 fps плавнее. Добавляет около 43 мс задержки. Клавиша G.</small></span><input type="checkbox" id="chkFG"><i></i></label>
           <div class="sub">
@@ -163,6 +174,17 @@
             <label class="field"><span class="spread">Чувствительность с прицелом <b id="kbmAimVal"></b></span><input type="range" id="kbmAim" min="0.2" max="3" step="0.05"></label>
             <label class="field" id="kbmDeadBox"><span class="spread">Мёртвая зона игры <b id="kbmDeadVal"></b></span><input type="range" id="kbmDead" min="0" max="0.4" step="0.01"><small class="hint">Прицел не реагирует на медленную мышь — прибавь. Дёргается — убавь.</small></label>
             <label class="switch"><span>Инвертировать по вертикали</span><input type="checkbox" id="chkKbmInv"><i></i></label>
+          </div>
+          <div class="card" id="sceneCard">
+            <label class="switch"><span>Менять раскладку за рулём автоматически<small id="sceneState"></small></span><input type="checkbox" id="chkScene"><i></i></label>
+            <button class="btn small quiet-btn" id="btnSceneReset">Учиться заново</button>
+          </div>
+          <div class="card" id="kbmPower">
+            <h4>Питание PS5</h4>
+            <div class="row"><button class="btn small" id="btnPowOn">Разбудить</button><button class="btn small" id="btnPowOff">Усыпить</button></div>
+            <small class="hint" id="powState"></small>
+            <label class="switch"><span>Будить при запуске Lumo</span><input type="checkbox" id="chkPowOn"><i></i></label>
+            <label class="switch"><span>Усыплять при выходе из Lumo<small>Игра останется на паузе. Нужен режим покоя с включением по сети.</small></span><input type="checkbox" id="chkPowOff"><i></i></label>
           </div>
           <details class="more" id="kbmKeysBox"><summary>Раскладка клавиш</summary>
             <div class="seg" id="segKbm"><button data-l="foot">Пешком</button><button data-l="drive">За рулём</button></div>
@@ -310,7 +332,9 @@
 <script src="tabs.js"></script>
 <script src="framegen.js"></script>
 <script src="renderer.js"></script>
+<script src="look.js"></script>
 <script src="feel.js"></script>
+<script src="scene.js"></script>
 <script src="kbm.js"></script>
 <script src="guest.js"></script>
 <script src="studio.js"></script>

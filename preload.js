@@ -64,6 +64,13 @@ contextBridge.exposeInMainWorld('api', {
     pin: (s) => ipcRenderer.invoke('link:pin', s),
     input: (s) => ipcRenderer.send('link:input', s),
     onMsg: (cb) => ipcRenderer.on('link:msg', (_e, m) => cb(m)),
+    power: {
+      info: () => ipcRenderer.invoke('power:info'),
+      set: (o) => ipcRenderer.invoke('power:set', o),
+      wake: () => ipcRenderer.invoke('power:wake'),
+      sleep: () => ipcRenderer.invoke('power:sleep'),
+      onMsg: (cb) => ipcRenderer.on('power:msg', (_e, m) => cb(m)),
+    },
   },
   flow: {
     start: () => ipcRenderer.invoke('flow:start'),
