@@ -313,7 +313,7 @@ async function pair({ nick, pin } = {}) {
 
 function setup(send) {
   L.send = send;
-  ipcMain.handle('link:info', () => { const c = load(); return { paired: !!c, name: c ? c.name : '', state: L.state, account: !!savedAccount() }; });
+  ipcMain.handle('link:info', () => { const c = load(); return { paired: !!c, broken: !c && fs.existsSync(file()), name: c ? c.name : '', state: L.state, account: !!savedAccount() }; });
   ipcMain.handle('link:login', (e) => login(BrowserWindow.fromWebContents(e.sender)));
   ipcMain.handle('link:pair', (_e, o) => pair(o));
   ipcMain.handle('link:forget', () => { disconnect(); for (const f of [file(), accFile()]) try { fs.unlinkSync(f); } catch { /* нет файла */ } });

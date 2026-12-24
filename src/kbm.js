@@ -183,17 +183,18 @@
     $('#btnKbmForget').style.display = paired ? '' : 'none';
     $('#kbmPinBox').style.display = state === 'pin' ? '' : 'none';
     const t = state === 'retry' ? `Переподключаюсь: ${text}` : state === 'error' ? `Не получилось: ${text}. Нажми F8, чтобы попробовать снова.` : state === 'pin' ? text : TEXT[state] || text;
-    $('#kbmState').textContent = paired ? `${name}. ${t}` : text || '';
+    $('#kbmState').textContent = paired ? (!cfg.enabled && state === 'off' ? `${name} привязана.` : `${name}. ${t}`) : text || '';
   }
   let name = 'PS5';
 
   async function apply() {
     $('#chkKbm').checked = cfg.enabled;
     $('#kbmBox').style.display = cfg.enabled ? '' : 'none';
-    if (!cfg.enabled) { deactivate(); link.disconnect(); return; }
+    if (!cfg.enabled) { deactivate(); link.disconnect(); }
+    // Вход в PSN и привязку читаем всегда: питание PS5 и игра с другом нужны и без мыши с клавиатурой
     const i = await link.info();
     paired = !!(i && i.paired); account = !!(i && i.account); if (i && i.name) name = i.name;
-    show_state();
+    show_state(i && i.broken ? 'Ключ PS5 не читается. Привяжи её заново: в PSN входить не нужно, хватит кода с экрана PS5.' : '');
   }
 
   link.onMsg((m) => {
