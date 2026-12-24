@@ -24,15 +24,6 @@ const flowHelper = path.join(root, 'native', 'bin', 'LumoFlow.exe');
     extraResource.push(linkHelper, path.join(root, 'native', 'bin', 'LumoLink-LICENSE.txt'));
   } else console.warn('ВНИМАНИЕ: native\\bin\\LumoLink.exe не найден — управление мышью и клавиатурой будет недоступно');
 
-  // ffmpeg для эфира и клипов
-  try {
-    const ff = require('ffmpeg-static');
-    if (ff && fs.existsSync(ff)) extraResource.push(ff);
-    else console.warn('ВНИМАНИЕ: ffmpeg-static не скачался — эфир и клипы работать не будут');
-  } catch {
-    console.warn('ВНИМАНИЕ: пакет ffmpeg-static не установлен — эфир и клипы работать не будут');
-  }
-
   const pkg = require(path.join(root, 'package.json'));
   const out = await packager({
     dir: root,

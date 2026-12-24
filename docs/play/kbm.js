@@ -176,6 +176,7 @@
   function show_state(text) {
     $('#kbmPair').style.display = paired ? 'none' : '';
     $('#kbmPower').style.display = paired ? '' : 'none';
+    $('#btnWake').style.display = paired ? '' : 'none';
     $('#btnKbmLogin').textContent = account ? '1. Аккаунт PSN получен ✓' : '1. Войти в PSN';
     $('#btnKbmLogin').classList.toggle('accent', !account);
     $('#btnKbmPair').classList.toggle('accent', account);
@@ -249,7 +250,7 @@
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const show = (t, p) => { box.firstElementChild.textContent = t; box.lastElementChild.style.width = `${Math.round(p * 100)}%`; };
     const cancel = (e) => { if (e.type === 'keydown') stop(e); T.off = true; };
-    app.classList.remove('drawer-open', 'studio-open'); box.classList.add('on');
+    app.classList.remove('drawer-open'); box.classList.add('on');
     window.addEventListener('keydown', cancel, true); window.addEventListener('mousedown', cancel, true); window.addEventListener('blur', cancel);
     // PS5 должна слышать геймпад постоянно: молчание дольше 0,4 с она примет за отпущенный стик
     let line = '0 0 0 0 0 0 0'; const beat = setInterval(() => { if (!T.off) link.input(line); }, 50);
@@ -295,7 +296,7 @@
       if (!paired) { app.classList.add('drawer-open'); window.LumoTabs.reveal($('#kbmPair')); $(account ? '#kbmCode' : '#btnKbmLogin').focus(); say('Сначала привяжи PS5 — это один раз', 'info'); return; }
     }
     if (app.classList.contains('editing')) return;
-    app.classList.remove('drawer-open', 'studio-open');
+    app.classList.remove('drawer-open');
     if (document.activeElement) document.activeElement.blur();
     if (state !== 'on') link.connect();
     try { await stage.requestPointerLock({ unadjustedMovement: true }); }
@@ -356,13 +357,13 @@
     if (tuning) return;
     if (e.code === 'F8') { stop(e); if (!e.repeat) { if (active) deactivate(); else activate(); } return; }
     if (!active) return;
-    // F9 — клип, F11 — полный экран: работают и во время игры
-    if (e.code === 'F9' || e.code === 'F11' || e.code === 'Escape') return;
+    // F11 — полный экран: работает и во время игры
+    if (e.code === 'F11' || e.code === 'Escape') return;
     stop(e);
     if (e.code === 'F1') { if (!e.repeat) tips.toggle(); return; }
     if (!e.repeat) { kbm.down(e.code); now(); }
   }, true);
-  window.addEventListener('keyup', (e) => { if (active) { kbm.up(e.code); now(); if (e.code !== 'F9' && e.code !== 'F11') stop(e); } }, true);
+  window.addEventListener('keyup', (e) => { if (active) { kbm.up(e.code); now(); if (e.code !== 'F11') stop(e); } }, true);
   window.addEventListener('mousedown', (e) => { if (listening) { stop(e); bind('Mouse' + e.button); } else if (active) { stop(e); kbm.down('Mouse' + e.button); now(); } }, true);
   window.addEventListener('mouseup', (e) => { if (active) { stop(e); kbm.up('Mouse' + e.button); now(); } }, true);
   // Обычные события мыши браузер копит до следующего кадра (до 10 мс), сырые приходят сразу.
@@ -446,14 +447,15 @@
   async function show_power() { const p = await power.info(); if (!p) return; $('#chkPowOn').checked = !!p.on; $('#chkPowOff').checked = !!p.off; }
   async function do_power(on) {
     if (pw.busy) return;
-    pw.busy = true; $('#btnPowOn').disabled = $('#btnPowOff').disabled = true;
+    pw.busy = true; $('#btnWake').disabled = $('#btnPowOn').disabled = $('#btnPowOff').disabled = true;
     $('#powState').textContent = on ? 'Бужу PS5…' : 'Усыпляю PS5…';
     if (!on) deactivate();
     const r = await (on ? power.wake() : power.sleep());
-    pw.busy = false; $('#btnPowOn').disabled = $('#btnPowOff').disabled = false;
+    pw.busy = false; $('#btnWake').disabled = $('#btnPowOn').disabled = $('#btnPowOff').disabled = false;
     $('#powState').textContent = r && r.ok ? (on ? 'PS5 включена' : 'PS5 уходит в режим покоя') : (r && r.error) || 'Не получилось';
   }
   $('#btnPowOn').addEventListener('click', () => do_power(true));
+  $('#btnWake').addEventListener('click', async () => { say('Бужу PS5…', 'info'); await do_power(true); say($('#powState').textContent, $('#powState').textContent === 'PS5 включена' ? 'ok' : 'warn'); });
   $('#btnPowOff').addEventListener('click', () => do_power(false));
   for (const q of ['#chkPowOn', '#chkPowOff']) $(q).addEventListener('change', () => power.set({ on: $('#chkPowOn').checked, off: $('#chkPowOff').checked }));
   power.onMsg((m) => { $('#powState').textContent = m.text; say(m.text, m.kind || 'info'); });

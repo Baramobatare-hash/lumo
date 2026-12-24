@@ -3,14 +3,13 @@ const { app, BrowserWindow, ipcMain, session, powerSaveBlocker, shell, Menu, nat
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
-const { setupStudio } = require('./outputs');
 const updater = require('./updater');
 const link = require('./link');
 const relay = require('./relay');
 
 const APP_NAME = 'Lumo';
 
-// Программа раньше называлась Nova Capture: настройки, сцена и ключ трансляции остаются в прежней папке
+// Программа раньше называлась Nova Capture: настройки остаются в прежней папке
 const legacyData = path.join(app.getPath('appData'), 'Nova Capture');
 if (fs.existsSync(legacyData)) app.setPath('userData', legacyData);
 
@@ -85,7 +84,6 @@ app.whenReady().then(() => {
   ses.setPermissionRequestHandler((_wc, permission, cb) => cb(allowed.has(permission)));
   ses.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
 
-  setupStudio(() => win);
   createWindow();
 });
 
@@ -127,7 +125,7 @@ ipcMain.handle('win:toggle-fullscreen', () => {
 ipcMain.handle('win:set-fullscreen', (_e, v) => win.setFullScreen(!!v));
 ipcMain.handle('win:ontop', (_e, v) => win.setAlwaysOnTop(!!v, 'floating'));
 
-/* ---------- Не гасить экран во время трансляции ---------- */
+/* ---------- Не гасить экран, пока идёт картинка ---------- */
 ipcMain.handle('power:block', (_e, v) => {
   if (v && sleepBlockId === null) {
     sleepBlockId = powerSaveBlocker.start('prevent-display-sleep');

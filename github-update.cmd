@@ -32,6 +32,9 @@ rem Сценарий сборки релиза лежит в tools\workflow — 
 if not exist ".github\workflows" mkdir ".github\workflows"
 copy /y "tools\workflow\release.yml" ".github\workflows\release.yml" >nul
 
+rem Файлы эфира и клипов, убранные в 1.11 (прежний код остался в истории git)
+for %%f in (outputs.js overlay-preload.js src\studio.js docs\img\screen-studio.png docs\img\screen-edit.png) do if exist "%%f" del /q "%%f"
+
 git add -A >> "%LOG%" 2>&1
 set MSG=%~1
 if "%MSG%"=="" set MSG=Lumo update %date%

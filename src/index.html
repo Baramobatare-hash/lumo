@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' wss://irc-ws.chat.twitch.tv">
+        content="default-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self'">
   <title>Lumo</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -13,16 +13,11 @@
   <header class="titlebar">
     <div class="brand"><span class="logo"></span>Lumo</div>
     <div class="status"><span class="dot"></span><span id="statusText">Ожидание</span></div>
-    <div class="live-pill" id="livePill"><span class="dot"></span><span id="liveText">В ЭФИРЕ</span></div>
-    <div class="replay-pill" id="replayPill" title="Буфер клипов: F9 — сохранить последние секунды">⟲ КЛИПЫ</div>
   </header>
 
   <main class="stage" id="stage">
     <video id="video" autoplay playsinline muted></video>
     <canvas id="fgCanvas"></canvas>
-    <canvas id="ovl" width="1920" height="1080"></canvas>
-    <div id="editLayer"></div>
-    <div class="edit-bar" id="editBar">Перетаскивай источники мышкой, тяни за уголок — меняется размер <button class="btn small accent" id="btnEditDone">Готово</button></div>
     <div class="kbm-badge">За рулём</div>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="lumoLook" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feConvolveMatrix id="lookKernel" order="3" kernelMatrix="0 0 0 0 1 0 0 0 0" divisor="1" edgeMode="duplicate" preserveAlpha="true"/><feComponentTransfer><feFuncR type="table" tableValues="0 1"/><feFuncG type="table" tableValues="0 1"/><feFuncB type="table" tableValues="0 1"/></feComponentTransfer></filter></svg>
     <div id="kbmTips"></div>
@@ -38,7 +33,8 @@
         </div>
         <h1 id="emptyTitle">Подключи PS5 через карту захвата</h1>
         <p id="emptyText">HDMI из PS5 → в карту захвата → USB в компьютер. Звук идёт по тому же кабелю.</p>
-        <button class="btn-primary" id="btnStart">Начать трансляцию</button>
+        <button class="btn-primary" id="btnStart">Включить картинку</button>
+        <button class="btn" id="btnWake" style="display:none">Разбудить PS5</button>
         <div class="tip">Чёрный экран? На PS5 выключи HDCP:<br>Настройки → Система → HDMI → «Включить HDCP».</div>
       </div>
     </section>
@@ -65,17 +61,6 @@
       </button>
       <button class="ibtn rec" id="btnRec" title="Запись (R)">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle class="fill" cx="12" cy="12" r="3.6"/></svg>
-      </button>
-      <button class="ibtn" id="btnClip" title="Клип — последние секунды (F9)">
-        <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg>
-      </button>
-      <span class="sep"></span>
-      <button class="golive" id="btnLive" title="Начать / закончить эфир">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg>
-        <span id="btnLiveText">В эфир</span>
-      </button>
-      <button class="ibtn" id="btnStudio" title="Студия: эфир, сцена, микрофон, клипы">
-        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m10 8.5 4 2-4 2z"/></svg>
       </button>
       <span class="sep"></span>
       <button class="ibtn" id="btnSettings" title="Настройки">
@@ -118,7 +103,7 @@
           <label class="field"><span class="spread">Осветлить тёмное <b id="lookDarkVal"></b></span><input type="range" id="lookDark" min="0" max="100" step="5"></label>
           <label class="field"><span class="spread">Контраст <b id="lookContrastVal"></b></span><input type="range" id="lookContrast" min="0" max="100" step="5"></label>
           <label class="field"><span class="spread">Насыщенность <b id="lookColorVal"></b></span><input type="range" id="lookColor" min="0" max="100" step="5"></label>
-          <small class="hint">Видно только на твоём экране: эфир, запись и друг получают исходную картинку.</small>
+          <small class="hint">Видно только на твоём экране: запись и друг получают исходную картинку.</small>
         </div>
         <div class="card fg-card">
           <label class="switch"><span>Генерация кадров<small>Делает игры в 30 fps плавнее. Добавляет около 43 мс задержки. Клавиша G.</small></span><input type="checkbox" id="chkFG"><i></i></label>
@@ -153,7 +138,12 @@
           <p class="note" id="kbmState"></p>
           <div class="row" id="kbmPinBox" style="display:none"><input type="password" id="kbmPin" inputmode="numeric" maxlength="8" placeholder="Пароль входа на PS5"><button class="btn small" id="btnKbmPin">Ввести</button></div>
         </div>
-        <div id="kbmBox" style="display:none">
+          <div class="card" id="kbmPower">
+            <h4>Питание PS5</h4>
+            <div class="row"><button class="btn small" id="btnPowOn">Разбудить</button><button class="btn small" id="btnPowOff">Усыпить</button><small class="hint" id="powState"></small></div>
+            <label class="switch"><span>Будить при запуске Lumo</span><input type="checkbox" id="chkPowOn"><i></i></label>
+            <label class="switch"><span>Усыплять при выходе из Lumo<small>Игра останется на паузе. Нужен режим покоя с включением по сети.</small></span><input type="checkbox" id="chkPowOff"><i></i></label>
+          </div>
           <div class="card" id="kbmPair">
             <h4>Привязка PS5 <small>один раз</small></h4>
             <p class="note">На PS5: <b>Настройки → Система → Дистанционная игра</b>. Включи её и нажми <b>«Привязать устройство»</b>.</p>
@@ -166,6 +156,7 @@
               <small class="hint">Номер по нику выдаёт сторонний сайт psn.flipscreen.games, он работает не всегда.</small>
             </details>
           </div>
+        <div id="kbmBox" style="display:none">
           <div class="card" id="kbmSensCard">
             <button class="btn accent wide" id="btnFeel">Настроить мышь под игру</button>
             <small class="hint" id="feelState"></small>
@@ -179,13 +170,6 @@
             <label class="switch"><span>Менять раскладку за рулём автоматически<small id="sceneState"></small></span><input type="checkbox" id="chkScene"><i></i></label>
             <button class="btn small quiet-btn" id="btnSceneReset">Учиться заново</button>
           </div>
-          <div class="card" id="kbmPower">
-            <h4>Питание PS5</h4>
-            <div class="row"><button class="btn small" id="btnPowOn">Разбудить</button><button class="btn small" id="btnPowOff">Усыпить</button></div>
-            <small class="hint" id="powState"></small>
-            <label class="switch"><span>Будить при запуске Lumo</span><input type="checkbox" id="chkPowOn"><i></i></label>
-            <label class="switch"><span>Усыплять при выходе из Lumo<small>Игра останется на паузе. Нужен режим покоя с включением по сети.</small></span><input type="checkbox" id="chkPowOff"><i></i></label>
-          </div>
           <details class="more" id="kbmKeysBox"><summary>Раскладка клавиш</summary>
             <div class="seg" id="segKbm"><button data-l="foot">Пешком</button><button data-l="drive">За рулём</button></div>
             <small class="hint">Нажми на клавишу, чтобы сменить её. T переключает раскладку, когда сел в машину.</small>
@@ -194,7 +178,7 @@
           </details>
           <details class="more"><summary>Подсказки поверх игры</summary>
             <div class="seg" id="segTips"><button data-t="auto">10 секунд</button><button data-t="on">Всегда</button><button data-t="off">Нет</button></div>
-            <small class="hint">Видны только тебе, в эфир и клипы не попадают. F1 в игре — показать или скрыть.</small>
+            <small class="hint">Видны только тебе, в запись не попадают. F1 в игре — показать или скрыть.</small>
           </details>
           <button class="btn small quiet-btn" id="btnKbmForget">Отвязать PS5</button>
         </div>
@@ -255,78 +239,6 @@
     </div>
   </aside>
 
-  <aside class="drawer" id="studioDrawer">
-    <div class="side">
-      <h2>Студия</h2>
-      <nav role="tablist" aria-label="Студия">
-        <button role="tab" id="tab-live" aria-controls="pane-live" data-tab="live"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.200"/><path d="M7.800 16.200a6 6 0 0 1 0-8.400M16.200 7.800a6 6 0 0 1 0 8.400M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14"/></svg><span>Эфир</span></button>
-        <button role="tab" id="tab-mix" aria-controls="pane-mix" data-tab="mix"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></svg><span>Звук эфира</span></button>
-        <button role="tab" id="tab-scene" aria-controls="pane-scene" data-tab="scene"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.500"/><rect x="12.500" y="12" width="5.500" height="5" rx="1"/></svg><span>Сцена</span></button>
-        <button role="tab" id="tab-clips" aria-controls="pane-clips" data-tab="clips"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6.500" r="2.500"/><circle cx="6" cy="17.500" r="2.500"/><path d="M8.200 8 20 17M8.200 16 20 7"/></svg><span>Клипы</span></button>
-      </nav>
-    </div>
-    <div class="panes">
-      <button class="ibtn small drawer-x" id="btnStudioClose" title="Закрыть (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-      <section class="pane" role="tabpanel" id="pane-live" data-pane="live" aria-labelledby="tab-live">
-        <h3>Эфир</h3>
-        <div class="card">
-          <div class="field"><span>Ключ трансляции</span>
-            <div class="row"><input type="password" id="inKey" spellcheck="false" autocomplete="off" placeholder="live_…"><button class="btn" id="btnSaveKey">Сохранить</button></div>
-            <small class="hint" id="keyState">Twitch → Панель автора → Настройки → Трансляция → Основной ключ трансляции</small>
-          </div>
-          <div class="row2">
-            <label class="field"><span>Качество</span><select id="selQuality"></select></label>
-            <label class="field"><span>Битрейт, кбит/с</span><input type="number" id="inBitrate" min="1000" max="12000" step="500"></label>
-          </div>
-          <div class="stats" id="liveStats"></div>
-        </div>
-        <details class="more"><summary>Дополнительно</summary>
-          <label class="field"><span>Сервер</span><input type="text" id="inServer" spellcheck="false" placeholder="rtmp://live.twitch.tv/app"></label>
-          <label class="field"><span>Кодировщик</span><select id="selEncoder"><option value="auto">Авто</option></select></label>
-        </details>
-      </section>
-      <section class="pane" role="tabpanel" id="pane-mix" data-pane="mix" aria-labelledby="tab-mix">
-        <h3>Звук эфира</h3>
-        <div class="card">
-          <label class="field"><span>Микрофон</span><select id="selMic"></select></label>
-          <label class="switch"><span>Шумодав и эхоподавление</span><input type="checkbox" id="chkMicNoise"><i></i></label>
-        </div>
-        <div class="card">
-          <h4>Громкость в эфире</h4>
-          <div class="mixrow"><span>Микрофон</span><input type="range" id="volMic" min="0" max="200"><div class="meter" id="micMeter"><i></i></div></div>
-          <div class="mixrow"><span>Игра</span><input type="range" id="volGame" min="0" max="200"></div>
-          <div class="mixrow"><span>Алерты</span><input type="range" id="volAlerts" min="0" max="200"></div>
-        </div>
-        <details class="more"><summary>Звук обгоняет картинку</summary>
-          <div class="mixrow"><span>Сдвиг звука</span><input type="range" id="avOffset" min="0" max="500" step="10"><b id="avOffsetVal">0 мс</b></div>
-          <small class="hint">Увеличивай, пока звук игры в эфире не совпадёт с картинкой.</small>
-        </details>
-      </section>
-      <section class="pane" role="tabpanel" id="pane-scene" data-pane="scene" aria-labelledby="tab-scene">
-        <h3>Сцена</h3>
-        <button class="btn wide accent" id="btnEditScene">Расставить на экране</button>
-        <div id="sourceList"></div>
-        <div class="card">
-          <h4>Добавить</h4>
-          <div class="add-row"><button class="btn" data-add="chat">Чат Twitch</button><button class="btn" data-add="browser">Виджет по ссылке</button><button class="btn" data-add="webcam">Веб-камера</button></div>
-          <small class="hint">Виджет по ссылке — то же, что «Браузер» в OBS: DonationAlerts, StreamElements, цели, опросы. В DonationAlerts: Виджеты → Оповещения → «Ссылка для OBS».</small>
-        </div>
-      </section>
-      <section class="pane" role="tabpanel" id="pane-clips" data-pane="clips" aria-labelledby="tab-clips">
-        <h3>Клипы</h3>
-        <div class="card">
-          <label class="switch"><span>Буфер клипов<small>Пока идёт картинка с карты, Lumo помнит последние секунды игры.</small></span><input type="checkbox" id="chkReplay"><i></i></label>
-          <label class="field"><span>Длина клипа</span><select id="selClipLen"><option value="15">15 секунд</option><option value="30">30 секунд</option><option value="60">1 минута</option><option value="120">2 минуты</option></select></label>
-          <button class="btn wide" id="btnClip2">Сохранить клип</button>
-        </div>
-        <div class="card">
-          <label class="switch"><span>F9 сохраняет клип из любой программы</span><input type="checkbox" id="chkGlobalF9"><i></i></label>
-          <label class="switch"><span>Запись (R) со сценой и микрофоном</span><input type="checkbox" id="chkRecScene"><i></i></label>
-        </div>
-        <p class="hint">Клипы — в «Видео\Lumo\Клипы».</p>
-      </section>
-    </div>
-  </aside>
   <div class="toasts" id="toasts"></div>
 </div>
 <script src="tabs.js"></script>
@@ -337,6 +249,5 @@
 <script src="scene.js"></script>
 <script src="kbm.js"></script>
 <script src="guest.js"></script>
-<script src="studio.js"></script>
 </body>
 </html>

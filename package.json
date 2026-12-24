@@ -1,7 +1,7 @@
 {
   "name": "lumo",
   "productName": "Lumo",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "Просмотр PS5 через карту видеозахвата: картинка + звук с минимальной задержкой",
   "main": "main.js",
   "author": "Lumo",
@@ -13,7 +13,6 @@
   },
   "devDependencies": {
     "@electron/packager": "^18.3.6",
-    "electron": "^37.2.0",
-    "ffmpeg-static": "^5.2.0"
+    "electron": "^37.2.0"
   }
 }

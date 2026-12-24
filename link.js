@@ -43,7 +43,7 @@ function start() {
   if (process.platform !== 'win32' || !fs.existsSync(exe)) return false;
   const p = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   L.proc = p;
-  // Нажатия не должны ждать, пока игра или эфир занимают процессор
+  // Нажатия не должны ждать, пока игра занимает процессор
   try { os.setPriority(p.pid, os.constants.priority.PRIORITY_HIGH); } catch { /* не критично */ }
   let tail = '';
   p.stdout.setEncoding('utf8');

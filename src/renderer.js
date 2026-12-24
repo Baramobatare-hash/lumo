@@ -82,7 +82,7 @@ const useNative = () => S.engine === 'native' && native.available === true;
 /* ================= UI-состояния ================= */
 
 const PHASE_TEXT = {
-  idle: 'ОЖИДАНИЕ', connecting: 'ПОДКЛЮЧЕНИЕ…', live: 'LIVE', lost: 'СИГНАЛ ПОТЕРЯН', error: 'ОШИБКА',
+  idle: 'ОЖИДАНИЕ', connecting: 'ПОДКЛЮЧЕНИЕ…', live: 'ПОДКЛЮЧЕНО', lost: 'СИГНАЛ ПОТЕРЯН', error: 'ОШИБКА',
 };
 
 function setPhase(p) {
@@ -109,8 +109,8 @@ function updateEmpty() {
   }
   el.start.disabled = st.phase === 'connecting';
   el.start.textContent = {
-    idle: 'Начать трансляцию', connecting: 'Подключение…', lost: 'Переподключить',
-    error: 'Попробовать снова', live: 'Начать трансляцию',
+    idle: 'Включить картинку', connecting: 'Подключение…', lost: 'Переподключить',
+    error: 'Попробовать снова', live: 'Включить картинку',
   }[st.phase];
 }
 
@@ -580,7 +580,7 @@ setInterval(() => {
   if (st.phase !== 'live' || st.busy || document.hidden || !frozen.last) { if (st.phase === 'live') frozen.last = now; return; }
   if (now - frozen.last < 3000) { if (now - frozen.since > 60000) frozen.tries = 0; return; }
   // Во время записи или стрима не рвём: там переподключение дороже паузы
-  if (st.recorder || app.classList.contains('streaming')) return;
+  if (st.recorder) return;
   if (now - frozen.last < Math.min(120000, 6000 * 3 ** frozen.tries)) return;
   frozen.tries++;
   frozen.since = now;
@@ -710,9 +710,7 @@ async function updateNow() {
   const i = upd.info;
   if (!i || !i.available) return checkUpdates(true);
   if (!i.canInstall) { api.update.open(i.page); return; }
-  if (app.classList.contains('streaming')) {
-    return toast('Идёт эфир — обнови Lumo после него', 'warn');
-  }
+  if (st.recorder) return toast('Идёт запись — обнови Lumo после неё', 'warn');
   upd.busy = true;
   renderUpdate();
   el.btnUpdate.textContent = 'Скачиваю…';
@@ -775,7 +773,7 @@ function toggleRec() {
 }
 
 async function startRecording(skip = 0) {
-  if (st.phase !== 'live') return toast('Сначала запусти трансляцию', 'warn');
+  if (st.phase !== 'live') return toast('Сначала включи картинку', 'warn');
 
   // skip — сколько подходящих форматов пропустить (если первый не пишет данные, пробуем следующий)
   const mime = MIME_CANDIDATES.filter((m) => MediaRecorder.isTypeSupported(m))[skip] || '';
@@ -783,13 +781,8 @@ async function startRecording(skip = 0) {
   const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
   const h = video.videoHeight || 1080;
   const videoBitsPerSecond = h >= 2000 ? 45e6 : h >= 1400 ? 28e6 : h >= 1000 ? 16e6 : 8e6;
-  // Сцена студии (оверлеи + микрофон), если включено «Запись со сценой»
-  let prog = null;
-  if (window.NovaStudio && window.NovaStudio.wantsSceneRecording()) {
-    try { prog = await window.NovaStudio.acquireProgram('rec'); } catch (e) { console.error(e); }
-  }
   // В прямом режиме звук для записи берём отдельно через браузер (на воспроизведение это не влияет)
-  if (!prog && native.running && native.info && !st.audioStream) {
+  if (native.running && native.info && !st.audioStream) {
     const name = native.info.captureName;
     const dev = st.devices.audio.find((d) => d.label === name)
       || st.devices.audio.find((d) => d.label && (d.label.includes(name) || name.includes(d.label)));
@@ -804,7 +797,7 @@ async function startRecording(skip = 0) {
     if (!st.recExtra) toast('Запись пойдёт без звука: не удалось открыть аудиовход для записи', 'warn');
   }
   const recAudio = st.audioStream || st.recExtra;
-  const tracks = prog ? prog.getTracks() : [
+  const tracks = [
     ...st.videoStream.getVideoTracks(),
     ...(recAudio ? recAudio.getAudioTracks() : []),
   ];
@@ -816,7 +809,6 @@ async function startRecording(skip = 0) {
     });
   } catch (e) {
     if (st.recExtra) { st.recExtra.getTracks().forEach((t) => t.stop()); st.recExtra = null; }
-    if (prog) window.NovaStudio.releaseProgram('rec');
     return toast(`Запись не поддерживается: ${e.message}`, 'err');
   }
 
@@ -835,7 +827,6 @@ async function startRecording(skip = 0) {
   let retry = false;
   rec.onstop = async () => {
     if (extra) extra.getTracks().forEach((t) => t.stop());
-    if (prog) window.NovaStudio.releaseProgram('rec');
     await queue;
     const file = await api.recStop(id, !gotData);
     if (retry) return;
@@ -922,7 +913,7 @@ function poke() {
   app.classList.remove('ui-hidden');
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
-    const busy = ['drawer-open', 'studio-open', 'editing'].some((c) => app.classList.contains(c));
+    const busy = app.classList.contains('drawer-open');
     if (st.phase === 'live' && !dockHover && !busy) {
       app.classList.add('ui-hidden');
     }
@@ -1043,7 +1034,6 @@ document.addEventListener('keydown', (e) => {
     case 'ArrowUp': setVolume(S.volume + 0.05); break;
     case 'ArrowDown': setVolume(S.volume - 0.05); break;
     case 'Escape':
-      if (app.classList.contains('editing') || app.classList.contains('studio-open')) return; // закрывает студия
       if (app.classList.contains('drawer-open')) openDrawer(false);
       else if (app.classList.contains('fullscreen')) api.setFullscreen(false);
       break;
@@ -1052,7 +1042,7 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
 });
 
-/* ================= Для студии ================= */
+/* ================= Для остальных модулей ================= */
 
 window.NovaCore = {
   app, video, el, api, st, S, native, toast, poke,

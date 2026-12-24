@@ -12,28 +12,6 @@ contextBridge.exposeInMainWorld('api', {
   recStop: (id, discard) => ipcRenderer.invoke('rec:stop', id, !!discard),
   showInFolder: (file) => ipcRenderer.invoke('shell:show', file),
   onFullscreen: (cb) => ipcRenderer.on('win:fullscreen', (_e, v) => cb(v)),
-  studio: {
-    encoders: () => ipcRenderer.invoke('studio:encoders'),
-    hasKey: () => ipcRenderer.invoke('studio:has-key'),
-    setKey: (key) => ipcRenderer.invoke('studio:set-key', key),
-    hotkeys: (enabled) => ipcRenderer.invoke('hotkeys:set', enabled),
-    onHotkey: (cb) => ipcRenderer.on('hotkey', (_e, name) => cb(name)),
-  },
-  out: {
-    start: (opts) => ipcRenderer.invoke('out:start', opts),
-    chunk: (id, buf) => ipcRenderer.send('out:chunk', id, buf),
-    stop: (id) => ipcRenderer.invoke('out:stop', id),
-    clip: (seconds) => ipcRenderer.invoke('out:clip', seconds),
-    onStatus: (cb) => ipcRenderer.on('out:status', (_e, m) => cb(m)),
-    onEnded: (cb) => ipcRenderer.on('out:ended', (_e, m) => cb(m)),
-  },
-  overlays: {
-    sync: (list) => ipcRenderer.invoke('ov:sync', list),
-    reload: (id) => ipcRenderer.invoke('ov:reload', id),
-    onFrame: (cb) => ipcRenderer.on('ov:frame', (_e, m) => cb(m)),
-    onSound: (cb) => ipcRenderer.on('ov:sound', (_e, m) => cb(m)),
-    onError: (cb) => ipcRenderer.on('ov:error', (_e, m) => cb(m)),
-  },
   update: {
     version: () => ipcRenderer.invoke('app:version'),
     check: () => ipcRenderer.invoke('update:check'),
